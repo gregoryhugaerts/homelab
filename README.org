@@ -1,0 +1,37 @@
+#+TITLE: Security homelab
+
+A single-machine security lab on NixOS: a host that boots from a clean root every time, switchable scenarios, and a small SIEM to practise detection against. Built as a portfolio project; everything is declarative and reproducible.
+
+* What it does
+- *Impermanent host:* root is rolled back to an empty btrfs snapshot at every boot. Only declared state survives (=modules/impermanence.nix=).
+- *Scenarios as separate Nix files:* each directory under =scenarios/= is a lab. Switching is one command: =nixos-rebuild switch --flake .#lab-<scenario>=. Each scenario keeps its own state, which can be deleted when finished.
+- *Isolated by default:* the lab network has no route out (=lab.isolation = "full"=). A scenario can raise it to NAT or LAN access explicitly.
+- *Own SIEM in every lab:* [[https://github.com/gregoryhugaerts/mini-siem][mini-siem]] runs in a container with API key and user logins, generated on first boot and kept outside the repo.
+- *Generated logs for blue-team labs:* a scenario can ship a Python generator instead of victim machines. Logs are loaded as history, then the scenario plays out in real time (modes: =hybrid=, =bulk=, =live=).
+- *Remote access:* Tailscale subnet route for the lab network, WireGuard for an attack laptop, unprivileged guest accounts for colleagues who may only use running labs.
+
+* Scenarios
+| Scenario    | Type      | What it is                                                                                         |
+|-------------+-----------+----------------------------------------------------------------------------------------------------|
+| baseline    | container | one web container, proves the platform works                                                       |
+| beaconing   | generated | four C2 implants of rising stealth hidden among legitimate periodic traffic (proxy, DNS, flow, Sysmon) |
+| win-lateral | generated | password spray, remote service execution, credential dumping and a new Domain Admin (Windows logs) |
+Each generated scenario has a README with the exercise, and an answer key that only root can read on the host.
+
+* Layout
+#+begin_example
+flake.nix              one NixOS system per (host, scenario)
+hosts/lab/             the machine: disk layout, hardware, users
+modules/               impermanence, guest accounts, secrets
+modules/platform/      lab network, SIEM container, replay, shipper, Tailscale, attacker access
+scenarios/<name>/      one lab each (default.nix, plus gen.py for generated ones)
+tools/                 log replay, log shipper, SIEM client, beacon detector
+pkgs/                  mini-siem packaging
+INSTALL.org            installation (USB or headless) and operations
+#+end_example
+
+* Using it
+Read =INSTALL.org=. Before building, set your own values: =keys.nix= (SSH public key), =hosts/lab/disko.nix= (target disk, which is erased), and optionally =guests.nix=. Secrets (SIEM key and logins, guest password hashes, Tailscale key) are never in this repository.
+
+* Status
+Installed and running on a small x86 machine (8 GB RAM, NVMe). Not yet exercised: the WireGuard attacker route and sops-nix secrets. The generated scenarios are synthetic: no real malware, only logs.

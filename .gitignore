@@ -1,0 +1,8 @@
+# Private material staged for the installer. Never commit.
+extra/
+*.key
+*.log
+*.iso
+result
+result-*
+__pycache__/

@@ -1,0 +1,258 @@
+#+TITLE: Install guide
+
+Status: installed and checked on real hardware (UEFI, 8 GB, NVMe) through the headless route (custom ISO plus nixos-anywhere, section "Headless install"). Verified: admin SSH login, btrfs rollback on every boot (a test file in /root disappears), persistent host key, machine-id and journal, =br-lab= with the =web01= container reachable from the host, and no route from the container to the internet under =lab.isolation = "full"=. Not yet exercised: WireGuard and Tailscale access, secrets, and scenario switching.
+
+Lessons from the first install (already fixed in the repo):
+- A freshly created =/etc= came up mode 0775, so sshd refused every key under =/etc=. =modules/impermanence.nix= now forces 0755 via tmpfiles.
+- Declaring =@root-blank= in disko and then snapshotting into it nested the snapshot inside it. It is no longer declared; the hook creates it.
+- After a reinstall without formatting, use =nixos-anywhere ... --phases disko,install,reboot --disko-mode mount=.
+- Check =sudo journalctl -b -u rollback-root.service= after the first boot. On the first boot of this install the rollback did not appear to run, and I could not see why. It ran on every later boot.
+- The host journal is persisted, so initrd logs survive reboots.
+
+* Before you start
+- Target: x86_64, UEFI, 8 GB RAM, 250 GB SSD, wired network. *The whole target disk is erased.*
+- A second machine with an SSH key (=ssh-keygen -t ed25519= if none) and a USB stick.
+- BIOS-only machine: replace the =systemd-boot= lines in =hosts/lab/default.nix= with GRUB and add a BIOS boot partition to =disko.nix=.
+
+* 1. Boot the installer
+1. Write the NixOS minimal ISO (x86_64) to the USB stick and boot the target from it.
+2. Become root and enable flakes:
+   #+begin_src sh
+   sudo -i
+   export NIX_CONFIG="experimental-features = nix-command flakes"
+   #+end_src
+3. Check the network works: =ping -c1 github.com=.
+
+* 2. Get the repo and edit three values
+#+begin_src sh
+nix shell nixpkgs#git -c git clone https://github.com/<you>/homelab /tmp/homelab
+cd /tmp/homelab
+ls -l /dev/disk/by-id          # pick the SSD
+lscpu | grep -E 'Model name|Virtualization'
+ip -br link                    # note the NIC name for lab.uplink later
+#+end_src
+Edit:
+- =hosts/lab/disko.nix=: set =device= to the SSD's =/dev/disk/by-id/...= path.
+- =keys.nix=: replace the SSH public key.
+- Anything else is optional now.
+
+* 3. Partition and mount (destroys the disk)
+#+begin_src sh
+nix run github:nix-community/disko/latest -- \
+  --mode destroy,format,mount --flake .#lab-baseline
+findmnt -R /mnt     # expect /mnt, /mnt/boot, /mnt/nix, /mnt/persist
+btrfs subvolume list /mnt   # expect @root, @root-blank, @nix, @persist
+#+end_src
+
+* 4. Hardware config
+#+begin_src sh
+nixos-generate-config --no-filesystems --root /mnt --show-hardware-config \
+  > hosts/lab/hardware.nix
+git add -A    # flakes only see tracked files
+#+end_src
+
+* 5. Host key (becomes the sops age key)
+#+begin_src sh
+mkdir -p /mnt/persist/etc/ssh
+ssh-keygen -t ed25519 -N "" -f /mnt/persist/etc/ssh/ssh_host_ed25519_key
+nix shell nixpkgs#ssh-to-age -c ssh-to-age < /mnt/persist/etc/ssh/ssh_host_ed25519_key.pub
+#+end_src
+Keep the printed age public key for step 9. Secrets are optional until =secrets/lab.yaml= exists.
+
+* 6. Install
+The repo must also live on =/persist=, because the root is wiped on every boot.
+#+begin_src sh
+cp -r /tmp/homelab /mnt/persist/homelab
+chown -R 1000:100 /mnt/persist/homelab
+nixos-install --no-root-passwd --flake /mnt/persist/homelab#lab-baseline
+reboot     # remove the USB stick
+#+end_src
+
+* 7. First login and checks
+#+begin_src sh
+ssh admin@<lab-ip>
+#+end_src
+- Impermanence works:
+  #+begin_src sh
+  sudo touch /root/canary && sudo reboot
+  # after reboot:
+  sudo ls /root/canary          # must fail
+  ls /persist/etc/ssh/          # host key must still be there
+  #+end_src
+- Network and container:
+  #+begin_src sh
+  ip -br addr show br-lab       # 10.77.0.1/24
+  machinectl list               # web01 running
+  curl -s http://10.77.0.11 | head -3
+  sudo nft list table inet lab  # forward chain, policy drop
+  #+end_src
+
+* 8. Switching scenarios
+Use =boot= plus a reboot, not =switch=: the scenario's state mount changes, and the reboot gives a clean root anyway.
+#+begin_src sh
+cd /persist/homelab
+sudo nixos-rebuild boot --flake .#lab-<scenario>
+sudo reboot
+#+end_src
+Output names are =<host>-<scenario>=, one per directory under =scenarios/=. Scenario state lives in =/persist/lab/state/<scenario>/=. Until the =lab= CLI exists, tear down by hand:
+#+begin_src sh
+sudo systemctl stop 'container@*'
+sudo rm -rf /persist/lab/state/<scenario>      # add tar czf first to archive
+#+end_src
+
+* 9. Optional: secrets
+1. Create =.sops.yaml= with the age key from step 5 and your own workstation key.
+2. =sops secrets/lab.yaml=, add =mini-siem/token: ...=, then =git add secrets/lab.yaml=.
+3. The secret appears at =/run/secrets/mini-siem/token= after the next rebuild.
+
+* 10. Attack laptop (Parrot OS on home wifi)
+The only exception to isolation: one WireGuard peer. The lab is not exposed to the LAN, and nothing is NATed, so lab logs show the laptop's tunnel address 10.77.1.2.
+1. On the laptop (needs =wireguard-tools=):
+   #+begin_src sh
+   umask 077; wg genkey | tee lab.key | wg pubkey
+   #+end_src
+   The printed value is the laptop public key.
+2. In =hosts/lab/default.nix= set =lab.uplink= to the host's LAN NIC, uncomment =lab.attacker=, and paste the laptop public key. Give the host a fixed LAN address (DHCP reservation on your router).
+3. Rebuild on the host: =sudo nixos-rebuild switch --flake /persist/homelab#lab-baseline=. Then read the host public key:
+   #+begin_src sh
+   sudo cat /persist/etc/wireguard/wg-lab.key | wg pubkey
+   #+end_src
+4. On the laptop, create =/etc/wireguard/lab.conf= and run =sudo wg-quick up lab=:
+   #+begin_src ini
+   [Interface]
+   PrivateKey = <contents of lab.key>
+   Address = 10.77.1.2/32
+
+   [Peer]
+   PublicKey = <host public key>
+   Endpoint = <host LAN IP>:51820
+   AllowedIPs = 10.77.0.0/24
+   PersistentKeepalive = 25
+   #+end_src
+   =AllowedIPs= covers only the lab subnet, so the rest of the laptop's traffic is untouched.
+5. Test: =ping 10.77.0.11= and =curl http://10.77.0.11= from the laptop; a different LAN device must not reach 10.77.0.11.
+- Reverse shells: new connections from lab hosts to the laptop are blocked by default. Set =lab.attacker.allowCallbacks = true= for a session that needs them, or run listeners in an in-lab attacker container (safer, since a compromised target then cannot reach your real laptop).
+- Keep =lab.key= off the repo. Only public keys are committed.
+
+* Headless install (alternative to sections 1-6)
+Everything runs from your workstation over SSH. The only physical step is getting the target into an SSH-reachable installer once.
+** Choose a route
+- Route A, no USB: the target already runs any Linux with root SSH and at least 1.5 GB RAM. nixos-anywhere kexecs into an installer.
+- Route B, one-time USB boot: build the installer ISO and write it to a stick.
+  #+begin_src sh
+  nix build .#installer-iso      # set your key in keys.nix first
+  sudo dd if=result/iso/*.iso of=/dev/<usb> bs=4M status=progress conv=fsync
+  #+end_src
+  Plug it in, power on, and make sure the USB is first in the boot order. If it is not, you need a monitor and keyboard once to open the boot menu. Find the target's IP in your router's lease list.
+** Route A on Proxmox
+Proxmox is Debian-based with root SSH, so =nixos-anywhere= applies. The risks are all before the disk is touched, so use phases and check in between.
+- Back up anything you want from Proxmox (VMs, configs). The whole disk is erased. Stop all VMs first so RAM is free.
+- Give the machine a DHCP reservation in your router. Proxmox usually has a static address on the =vmbr0= bridge, and the temporary installer may not inherit it; with a reservation it gets the same address anyway. I have not verified how nixos-anywhere copies bridge addresses.
+- Kexec can be refused when Secure Boot lockdown is on. If the kexec phase fails with a permission error, disable Secure Boot or use Route B.
+- With no console, a failed kexec can leave the machine unreachable until it is power-cycled, which returns it to Proxmox. Power-cycle first, then retry or use Route B.
+- Auth: key login to root works if your key is in =/root/.ssh/authorized_keys= on Proxmox. For a password instead, run =read -s SSHPASS; export SSHPASS= locally and add =--env-password= to the command; never put the password in the repo or in chat.
+Phased run:
+#+begin_src sh
+# 1. Only kexec into the installer. Disk untouched.
+nix run github:nix-community/nixos-anywhere -- \
+  --flake .#lab-baseline --phases kexec --target-host root@<target-ip>
+# 2. Confirm you can SSH in, then read the disk id and NIC name
+ssh root@<target-ip> 'ls -l /dev/disk/by-id; ip -br link; lscpu | grep Virtualization'
+# 3. Set device in hosts/lab/disko.nix, create extra/ (steps below), then:
+nix run github:nix-community/nixos-anywhere -- \
+  --flake .#lab-baseline \
+  --generate-hardware-config nixos-generate-config ./hosts/lab/hardware.nix \
+  --extra-files ./extra --phases disko,install,reboot \
+  --target-host root@<target-ip>
+#+end_src
+If disko fails because Proxmox LVM volumes are active, SSH into the installer, run =vgchange -an=, and repeat step 3.
+
+** Steps (from the workstation)
+1. Inspect the target and note the SSD id and NIC name:
+   #+begin_src sh
+   ssh root@<target-ip> 'ls -l /dev/disk/by-id; lscpu | grep -E "Model name|Virtualization"; ip -br link'
+   #+end_src
+2. Set =device= in =hosts/lab/disko.nix=, and your SSH key in =keys.nix=. On Route A with Proxmox, do the phased kexec first (next section) so you can read the disk id from the installer.
+3. Create the host key locally and stage it for =/persist=. =extra/= is gitignored. The key becomes the sops age key.
+   #+begin_src sh
+   mkdir -p extra/persist/etc/ssh
+   ssh-keygen -t ed25519 -N "" -f extra/persist/etc/ssh/ssh_host_ed25519_key
+   nix shell nixpkgs#ssh-to-age -c ssh-to-age < extra/persist/etc/ssh/ssh_host_ed25519_key.pub
+   #+end_src
+4. Install. *This erases the target disk.*
+   #+begin_src sh
+   git add -A
+   nix run github:nix-community/nixos-anywhere -- \
+     --flake .#lab-baseline \
+     --generate-hardware-config nixos-generate-config ./hosts/lab/hardware.nix \
+     --extra-files ./extra \
+     --target-host root@<target-ip>
+   #+end_src
+   Disko partitions, the system installs, and the machine reboots into the lab.
+5. Put the repo on =/persist= (root is wiped every boot):
+   #+begin_src sh
+   ssh admin@<target-ip>
+   sudo mkdir /persist/homelab && sudo chown admin: /persist/homelab
+   git clone https://github.com/<you>/homelab /persist/homelab
+   #+end_src
+   Commit the generated =hosts/lab/hardware.nix= from the workstation first, or copy it over.
+6. Run the checks in section 7.
+** Recovery without a monitor
+If the machine does not come back, reboot it from the USB (Route B) and inspect over SSH. =btrfs subvolume list /mnt= after =mount /dev/disk/by-partlabel/disk-main-nixos /mnt= shows whether the rollback unit has deleted =@root=.
+
+* 11. Tailscale
+Host SSH from anywhere, plus the lab subnet through the host as a subnet router. WireGuard (section 10) stays as the LAN-only fallback.
+1. In =hosts/lab/default.nix= uncomment =lab.tailscale.enable = true;= and rebuild: =sudo nixos-rebuild switch --flake /persist/homelab#lab-baseline=. State lives in =/persist=, so the node key survives reboots.
+2. Join once (it prints a login URL; open it in a browser):
+   #+begin_src sh
+   sudo tailscale up --advertise-routes=10.77.0.0/24 --snat-subnet-routes=false
+   #+end_src
+   =--snat-subnet-routes=false= keeps the real tailnet source address in lab logs. Host-only use: run =sudo tailscale up= and set =lab.tailscale.advertiseLab = false=.
+3. In the Tailscale admin console: approve the 10.77.0.0/24 route, disable key expiry for the host, and add an ACL so only your attack laptop may reach =10.77.0.0/24= and the host on port 22. Check the exact ACL syntax in Tailscale's docs.
+4. On the laptop: =sudo tailscale up --accept-routes=, then =ping 10.77.0.11=.
+5. Unattended join (optional): set =lab.tailscale.authKeyFromSops = true=, add =tailscale/authkey= to =secrets/lab.yaml=, and use a one-off, tagged, pre-approved key. It is only used on first join.
+- Do not keep the WireGuard tunnel and =--accept-routes= active on the laptop at the same time: both claim 10.77.0.0/24.
+- Lab hosts keep =defaultGateway = 10.77.0.1=, so replies to tailnet addresses return through the host.
+- Lab hosts cannot open new connections into the tailnet: the forward chain only allows tailnet to lab, plus replies.
+
+* 12. Remote colleagues (one unprivileged host account each)
+Each person in =guests.nix= gets a plain account on the host: no sudo, no nix daemon, no SSH forwarding, and their processes may only talk to =lo= and =br-lab= (nftables rule by gid 5000). They cannot change the nix files. From the host they ssh into lab containers with the same account. Password login works only from Tailscale addresses (100.64.0.0/10); keys work from anywhere. Full system build verified; not yet tested on hardware.
+1. Create the password hash on the host (outside the repo, which is public). Generate a long random password and hand it to them:
+   #+begin_src sh
+   sudo install -d -m 700 /persist/guests
+   pw=$(openssl rand -base64 18); echo "$pw"
+   echo "$pw" | mkpasswd -m yescrypt -s | sudo tee /persist/guests/alice >/dev/null
+   sudo chmod 600 /persist/guests/alice
+   #+end_src
+2. Add the person to =guests.nix= (use a handle, not a real name):
+   #+begin_src nix
+   { alice = { passwordFile = "/persist/guests/alice"; /* keys = [ "ssh-ed25519 ..." ]; */ }; }
+   #+end_src
+   Keep password files under =/persist/guests= (that directory is what containers mount).
+3. In =hosts/lab/default.nix= uncomment =lab.guest.enable = true;=. Containers they may enter must import =modules/container-guest.nix= and be listed in =lab.guest.containers= (baseline does this for web01).
+4. Apply: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-baseline=
+5. Tailscale: invite or share the node. In the ACL allow their user only the host's tailnet IP on port 22. Do not let them reach =10.77.0.0/24= through the subnet route: that route bypasses the host account limits.
+6. Test as the guest: =ssh alice@<host tailnet IP>= with the password works; =sudo -i= fails; =curl https://example.com= fails; =ssh alice@10.77.0.11= works with the same password; only the forwards allowed by =lab.guest.forwardPorts= work with =ssh -L= (everything else, and =-R=, is refused); the same login from the home LAN with the password is refused.
+7. Revoke: remove the entry from =guests.nix=, delete the hash file, rebuild, remove them from the tailnet.
+- They cannot change their own password (declarative users, root wiped each boot). To change one, regenerate the hash file; it takes effect at the next rebuild or reboot.
+- Residual risks: a weak or reused password, and a local privilege escalation on the host. Use the generated passwords, keep the host updated (=nix flake update= and rebuild), and only invite people you trust.
+- Persist =/home/<name>= if their notes must survive reboots.
+- The =/etc= mode fix inside containers is untested there, but password login into web01 has been verified from the host.
+- Verified on the host (2026-12-20, including a throwaway sshd on loopback for the tunnel tests): password login allowed only from 100.64.0.0/10 (checked with =sshd -T -C=), keyboard-interactive off, no sudo, no nix daemon, egress only to br-lab, container login works, wrong password refused. Not yet verified over a real Tailscale connection.
+- NixOS ties sshd's PAM password check to the global =PasswordAuthentication=; =modules/guest.nix= forces it on and keeps keyboard-interactive off, otherwise the Address match is ignored or login always fails.
+- Lockout lesson: after a switch that did not restart tmpfiles, admin key login was refused until a reboot (probable cause: =/etc= back at 0775). =modules/impermanence.nix= now also chmods =/etc= in an activation script on every switch. After any switch, test a fresh SSH connection before closing your session.
+- After reinstalling the host, delete the old known_hosts entry (=ssh-keygen -R <lab-ip>=) after checking the new fingerprint against =extra/persist/etc/ssh/ssh_host_ed25519_key=.
+
+* 13. Switching scenarios and the SIEM
+- List scenarios: the directories under =scenarios/=. Switch: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-<scenario>=. The previous scenario's containers stop; its state stays under =/persist/lab/state/<scenario>= until you delete it.
+- =modules/platform/siem.nix= puts mini-siem in a container (10.77.0.40) in every scenario (disable with =lab.siem.enable = false=): backend :8000 reachable only from the host, web interface :5000 open on the lab bridge. Each scenario has its own SIEM data, wiped with the scenario; the address and the guest tunnel stay the same. The source comes from the =mini-siem= and =mini-siem-frontend= flake inputs, pinned in =flake.lock=; =nix flake update mini-siem mini-siem-frontend= pulls the latest commits from GitHub.
+- Logins: current mini-siem needs an API key on every call and a user login to read data. On the host, =/persist/siem= (root only, never in the repo) holds =api-key=, =secret-key= (frontend sessions) and =users= (lines of "name password"). They are generated on first boot, together with the =lab-service= account the lab tools use. The container recreates exactly the accounts in =users= each time it starts, so wiping a scenario does not lose logins. Manage them with =lab-siem-user add|passwd|show|del <name>= and =lab-siem-user list= (each change applies at once; =add= and =passwd= print the new password once, =show= prints it again).
+- Reach the web interface from your attack laptop: approve the 10.77.0.0/24 route in Tailscale and run =sudo tailscale up --accept-routes=, then open =http://10.77.0.40:5000= and log in with an account from =lab-siem-user=. Guests get the web interface through a single SSH tunnel: =ssh -L 5000:10.77.0.40:5000 <handle>@<host tailnet IP>=, then open =http://localhost:5000= and log in with the SIEM account you made for them (=sudo lab-siem-user add <handle>=; it is separate from their host password). Any other forward, remote forwards and SOCKS are refused (=lab.guest.forwardPorts= in =modules/platform/siem.nix=). The web interface only searches; the API port is also blocked for guests. =lab-beacon-detect= is admin-only (it uses the root-only key and service login).
+- =modules/platform/shipper.nix= (=lab.shipper=) ships JSON-lines logs from containers to the SIEM every 30 s. Offsets are kept in the scenario's state directory.
+- =modules/platform/replay.nix= (=lab.replay=) is for blue-team scenarios made of generated logs, with no victim containers: a Python generator (=scenarios/<name>/gen.py=) produces the events, =tools/replay.py= sends them with real timestamps. Modes: =hybrid= (default; the history is loaded at once, the scenario plays out in real time), =bulk= (everything at once) and =live= (everything streamed). =lab.replay.speed= speeds up the live phase. The seed is fixed, so every run is identical. Progress is kept in the scenario's state, so a reboot carries on. The answer key is root-only: =sudo lab-replay-key=. First scenario: =win-lateral=.
+- The SIEM backend logs every SQL statement (=echo=True= in the app); that is the app's choice, not changed here.
+
+* Known open points
+- Isolation levels =nat= and =lan= need =lab.uplink = "<nic>"= in =hosts/lab/default.nix=. The build fails by design if it is missing.
+- Intra-lab traffic is unfiltered (L2 on the bridge). Segmentation comes with the VLAN/segments phase.
+- Never commit =secrets/*.yaml= unencrypted, the age key, or anything under =/persist=.

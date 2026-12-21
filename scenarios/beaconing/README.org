@@ -1,0 +1,64 @@
+#+TITLE: Scenario: beaconing
+#+FILETAGS: :lab:detection:c2:beaconing:blue-team:
+
+* Summary
+Twelve workstations browse the web through a proxy. Four are infected with implants that call home, each stealthier than the last, hidden among legitimate software that is just as periodic. There are no victim containers: the logs are generated, so the only thing running is the SIEM. The goal is to find all four, say how you know, and see which of your detections each one defeats.
+
+* Layout (exists only in the logs)
+| What          | Address       | Role                                   |
+|---------------+---------------+----------------------------------------|
+| WS-101..112   | 10.30.1.101-112 | workstations, one user each          |
+| Proxy         | 10.30.0.5     | all web traffic goes through it       |
+| Resolver      | 10.30.0.2     | clients query it directly             |
+| PRN-01        | 10.30.2.20    | printer, allowed out directly         |
+The only container is the SIEM (10.77.0.40).
+
+* Data
+Four sources (names start with =lab-bcn-=):
+| Source         | Fields                                                                         |
+|----------------+--------------------------------------------------------------------------------|
+| lab-bcn-proxy  | client, user, method, host, uri, status, bytes_out, bytes_in, ua, category, duration_ms |
+| lab-bcn-dns    | client, resolver, qname, qtype, rcode, answer, ttl                             |
+| lab-bcn-flow   | src, dst, dport, proto, bytes_out, bytes_in, flows, action, window_s           |
+| lab-bcn-sysmon | EventID (1, 3, 8), Computer, User, Image, CommandLine, ParentImage, DestinationIp ... |
+Notes on how it behaves like a real network:
+- The proxy inspects TLS except for cloud-storage domains: for those it logs =CONNECT= only, with no URL.
+- Flow records are five-minute summaries for proxied traffic (client to proxy, proxy to internet) and single records for direct connections. Proxied traffic therefore shows the proxy as the source on the internet side.
+- Clients resolve names themselves (a simplification: with an explicit proxy the proxy would do it).
+- Time starts 8 hours back. The history is loaded at once; the rest plays out in real time for 50 minutes.
+
+* Run it
+1. Switch the host: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-beaconing=
+2. Web interface: =http://10.77.0.40:5000= (Tailscale route) or the guest tunnel, with a SIEM account from =lab-siem-user=.
+3. Reference detector, admin only: =lab-beacon-detect= (timing analysis on the proxy log). Try writing your own first.
+4. Settings in =default.nix=: =mode= (=hybrid=, =bulk=, =live=), =speed=, =seed= (a different seed gives different noise).
+
+Useful searches:
+- =data.host = "gw.acme-rmm.example"=
+- =data.client = "10.30.1.103" and data.method = "GET"=
+- =data.EventID = "3" and data.DestinationIp = "203.0.113.77"=
+
+* Exercise
+Questions to answer:
+1. Which workstations are infected, and what is the destination of each?
+2. Which periodic traffic is legitimate, and what separates it from a beacon?
+3. Which of your detections catch which implant? Where does a pure timing test fail?
+4. What can the proxy not show, and which other source covers the gap?
+5. What would you allowlist, and what does that allowlist risk?
+
+* Answer key (spoilers)
+The host command =sudo lab-replay-key= prints the full key. Summary:
+| Tier | Host   | Rhythm                          | Hides by                                                                  | Visible in                          |
+|------+--------+---------------------------------+---------------------------------------------------------------------------+-------------------------------------|
+| 1    | WS-103 | 30 s exact                      | nothing: MSIE 7 user agent, young domain, constant 24-byte reply          | proxy, DNS (TTL 60), Sysmon 1 and 3 |
+| 2    | WS-107 | 60 s +-30 %                     | browser user agent, varying sizes, 10 % uploads                           | proxy (CV about 0.17), Sysmon       |
+| 3    | WS-109 | 7 min +-50 %, only while active | inside chrome.exe, cloud-storage domain without inspection, normal sizes  | proxy (CONNECT only, one client), Sysmon 8 |
+| 4    | WS-111 | 2 min +-50 %, starts in the live phase | bypasses the proxy, no DNS lookup, TXT tunnel as fallback           | flow (direct to 203.0.113.77), Sysmon 3, DNS TXT |
+Legitimate periodic traffic (all benign):
+- Teams presence every 120 s and Outlook sync every 300 s on all 12 hosts. Very regular, but every client talks to them.
+- WS-101 and WS-105: =gw.acme-rmm.example= every 60 s, an approved RMM agent that also runs powershell. Regular, rare destination, still benign.
+- PRN-01: a licence check every 10 minutes, direct to the internet (a firewall exception).
+Expected results of the reference detector: it flags tier 1 and tier 2 and all the legitimate pollers (28 pairs), and it misses tier 3 (CV about 0.8) and tier 4 (not in the proxy log at all).
+
+* Lessons (fill in after your own run)
+-
