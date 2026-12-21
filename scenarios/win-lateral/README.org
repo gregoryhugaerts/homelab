@@ -27,10 +27,12 @@ Three sources, one per Windows channel:
 | lab-win-sysmon   | 1 (process), 3 (network), 10 (process access), 11 (file)  |
 | lab-win-system   | 7045 (service installed)                                  |
 Fields use the Windows names: =EventID= (a string), =Computer=, =TargetUserName=, =LogonType=, =IpAddress=, =NewProcessName=, =CommandLine=, =ParentProcessName=, =ServiceName= and so on.
-Useful searches:
-- =data.EventID = "4625"=
-- =data.EventID = "4624" and data.LogonType = "3" and data.TargetUserName = "svc-backup"=
-- =data.EventID = "7045"=
+Useful searches (syntax: the SIEM's =docs/query-syntax.md=; =EventID= matches as text or number):
+- =source = "lab-win-security" and data.EventID = 4625 and timestamp > now-15m=
+- =data.EventID = 4624 and data.LogonType = "3" and data.TargetUserName = "svc-backup"=
+- =data.EventID = 4624 and data.TargetUserName startswith "adm-"=
+- =data.EventID = 7045=
+- =data.CommandLine ~ "MiniDump"=
 
 * Exercise
 Questions to answer:

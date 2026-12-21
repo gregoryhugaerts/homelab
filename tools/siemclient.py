@@ -73,13 +73,23 @@ class Client:
             return self._call(method, path, body, self.token)
 
     def search(self, query, page=1000):
-        """All events matching a query, newest first, following the pages."""
+        """All events matching a query, newest first, following the pages.
+
+        Uses the cursor the SIEM returns, so events that arrive while we read
+        (a live replay) do not shift the pages. A SIEM without cursors gets
+        offsets instead."""
         from urllib.parse import quote
-        items, offset = [], 0
+        base = f"/events/search?query={quote(query)}&limit={page}"
+        items, extra, offset = [], "", 0
         while True:
-            result = self.request(
-                "GET", f"/events/search?query={quote(query)}&limit={page}&offset={offset}", auth=True)
+            result = self.request("GET", base + extra, auth=True)
             items += result["items"]
-            offset += len(result["items"])
-            if not result["items"] or offset >= result["total"]:
-                return items
+            if "next_cursor" in result:
+                if not result["next_cursor"]:
+                    return items
+                extra = f"&cursor={quote(result['next_cursor'])}"
+            else:
+                offset += len(result["items"])
+                if not result["items"] or offset >= result["total"]:
+                    return items
+                extra = f"&offset={offset}"

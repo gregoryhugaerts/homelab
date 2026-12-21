@@ -33,10 +33,14 @@ Notes on how it behaves like a real network:
 3. Reference detector, admin only: =lab-beacon-detect= (timing analysis on the proxy log). Try writing your own first.
 4. Settings in =default.nix=: =mode= (=hybrid=, =bulk=, =live=), =speed=, =seed= (a different seed gives different noise).
 
-Useful searches:
+Useful searches (syntax: the SIEM's =docs/query-syntax.md=; text matches ignore case):
 - =data.host = "gw.acme-rmm.example"=
-- =data.client = "10.30.1.103" and data.method = "GET"=
-- =data.EventID = "3" and data.DestinationIp = "203.0.113.77"=
+- =source = "lab-bcn-proxy" and data.client = 10.30.1.103 and data.method = "GET"=
+- =source = "lab-bcn-flow" and data.src in 10.30.1.0/24 and not data.dst in 10.0.0.0/8= (workstations going out without the proxy)
+- =source = "lab-bcn-dns" and data.qtype = "TXT"=
+- =data.EventID = 3 and data.DestinationIp = 203.0.113.77=
+- =source = "lab-bcn-proxy" and data.host ~ "cloudfront" and timestamp > now-2h=
+- =source = "lab-bcn-proxy" | stats count, dc(data.client) as clients by data.host | sort -clients= (destinations by how many clients use them; =| stats= counts and groups, see the SIEM docs)
 
 * Exercise
 Questions to answer:
@@ -58,6 +62,12 @@ Legitimate periodic traffic (all benign):
 - Teams presence every 120 s and Outlook sync every 300 s on all 12 hosts. Very regular, but every client talks to them.
 - WS-101 and WS-105: =gw.acme-rmm.example= every 60 s, an approved RMM agent that also runs powershell. Regular, rare destination, still benign.
 - PRN-01: a licence check every 10 minutes, direct to the internet (a firewall exception).
+Hunting queries that work in the SIEM itself (tested on this data):
+- =source = "lab-bcn-proxy" | stats count, dc(data.client) as clients, dc(data.bytes_in) as sizes by data.host | where clients = 1 and count > 20 | sort -count= lists the destinations only one client talks to, which here is exactly tiers 1, 2 and 3 (820, 467 and 57 requests). The RMM agent is excluded because two hosts use it.
+- =source = "lab-bcn-flow" and data.src in 10.30.1.0/24 and not data.dst in 10.0.0.0/8 | stats count, sum(data.bytes_in) as bytes_in by data.src, data.dst= finds tier 4: WS-111 to 203.0.113.77, with the 182 KB second stage inside the received bytes.
+- =source = "lab-bcn-dns" and data.qtype = "TXT" | stats count, min(timestamp) as first, max(timestamp) as last by data.client= shows the DNS tunnel from the same host.
+These queries use rarity, not timing, which is why they find tier 3 where the timing detector fails. The weakness: a beacon on a popular destination (shared by many clients) would hide.
+
 Expected results of the reference detector: it flags tier 1 and tier 2 and all the legitimate pollers (28 pairs), and it misses tier 3 (CV about 0.8) and tier 4 (not in the proxy log at all).
 
 * Lessons (fill in after your own run)
