@@ -1,0 +1,44 @@
+#+TITLE: Brief: beaconing
+
+* Task
+Twelve workstations browse the web through a proxy. Four are infected with implants that call home, each stealthier than the last, hidden among legitimate software that is just as periodic. The goal is to find all four, say how you know, and see which of your detections each one defeats.
+
+* How to connect
+Open the *SIEM* tab at the top of this page and log in with the account the lab admin made for you. You cannot see anything outside the SIEM, so everything you need is in the logs.
+Time starts eight hours back. The history is already loaded; the rest plays out live over the next 50 minutes, so new events keep arriving while you work.
+
+* The network (exists only in the logs)
+| What          | Address       | Role                                   |
+|---------------+---------------+----------------------------------------|
+| WS-101..112   | 10.30.1.101-112 | workstations, one user each          |
+| Proxy         | 10.30.0.5     | all web traffic goes through it       |
+| Resolver      | 10.30.0.2     | clients query it directly             |
+| PRN-01        | 10.30.2.20    | printer, allowed out directly         |
+
+* The data
+Four sources (names start with =lab-bcn-=):
+| Source         | Fields                                                                         |
+|----------------+--------------------------------------------------------------------------------|
+| lab-bcn-proxy  | client, user, method, host, uri, status, bytes_out, bytes_in, ua, category, duration_ms |
+| lab-bcn-dns    | client, resolver, qname, qtype, rcode, answer, ttl                             |
+| lab-bcn-flow   | src, dst, dport, proto, bytes_out, bytes_in, flows, action, window_s           |
+| lab-bcn-sysmon | EventID (1, 3, 8), Computer, User, Image, CommandLine, ParentImage, DestinationIp ... |
+Notes on how it behaves like a real network:
+- The proxy inspects TLS except for cloud-storage domains: for those it logs =CONNECT= only, with no URL.
+- Flow records are five-minute summaries for proxied traffic (client to proxy, proxy to internet) and single records for direct connections. Proxied traffic therefore shows the proxy as the source on the internet side.
+- Clients resolve names themselves (a simplification: with an explicit proxy the proxy would do it).
+- Time starts 8 hours back. The history is loaded at once; the rest plays out in real time for 50 minutes.
+
+* Useful searches
+Text matches ignore case. The SIEM's own query help lists the full syntax (operators, =in=, =not=, =| stats=).
+- =source = "lab-bcn-proxy" and data.client = 10.30.1.102 and data.method = "GET"=
+- =source = "lab-bcn-proxy" | stats count by data.host | sort -count=
+- =source = "lab-bcn-dns" and data.client = 10.30.1.102=
+- =source = "lab-bcn-sysmon" and data.EventID = 3=
+
+* Questions to answer
+1. Which workstations are infected, and what is the destination of each?
+2. Which periodic traffic is legitimate, and what separates it from a beacon?
+3. Which of your detections catch which implant? Where does a pure timing test fail?
+4. What can the proxy not show, and which other source covers the gap?
+5. What would you allowlist, and what does that allowlist risk?

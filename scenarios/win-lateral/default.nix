@@ -7,6 +7,7 @@
   lab.isolation = lib.mkDefault "full";
   lab.guest.containers = [ ];
 
+  lab.brief.file = ./brief.org; # guest-facing text, no answer key
   lab.replay = {
     enable = true;
     generator = ./gen.py;

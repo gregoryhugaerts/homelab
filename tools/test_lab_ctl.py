@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Tests for lab_ctl_root.py and lab_ctl.py. Run: python3 tools/test_lab_ctl.py"""
+import http.client
+import io
+import json
+import os
+import stat
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stdout
+from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lab_ctl
+import lab_ctl_root
+
+
+def script(path, body):
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\n" + body)
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+
+
+class RootHelper(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        t = self.t
+        self.calls = os.path.join(t, "calls")
+        self.active = os.path.join(t, "switch-active")
+        os.makedirs(os.path.join(t, "flake/scenarios/beaconing"))
+        os.makedirs(os.path.join(t, "flake/scenarios/win-lateral"))
+        os.makedirs(os.path.join(t, "state/beaconing/var/lib/x"))
+        os.makedirs(os.path.join(t, "state/win-lateral/deep/er"))
+        open(os.path.join(t, "state/beaconing/var/lib/x/f"), "w").write("data")
+        open(os.path.join(t, "state/win-lateral/deep/er/f"), "w").write("data")
+        os.symlink("/tmp", os.path.join(t, "state/evil"))
+        os.makedirs(os.path.join(t, "state/Upper"))
+        script(os.path.join(t, "systemctl"), f'''
+echo "systemctl $@" >> {self.calls}
+case "$1" in
+  is-active) echo active;;
+  show) if [ -e {self.active} ]; then echo "LoadState=loaded"; echo "ActiveState=active"; else echo "LoadState=not-found"; echo "ActiveState=inactive"; fi;;
+esac
+''')
+        script(os.path.join(t, "systemd-run"), f'echo "systemd-run $@" >> {self.calls}\n')
+        script(os.path.join(t, "chattr"), f'echo "chattr $@" >> {self.calls}\n')
+        script(os.path.join(t, "journalctl"), 'echo line1; echo line2\n')
+        self.conf = os.path.join(t, "conf.json")
+        json.dump({
+            "units": ["container@siem.service", "lab-replay.service"],
+            "scenario": "beaconing", "host": "lab",
+            "flakeDir": os.path.join(t, "flake"), "stateRoot": os.path.join(t, "state"),
+            "replayState": os.path.join(t, "replay.json"),
+            "systemctl": os.path.join(t, "systemctl"),
+            "systemdRun": os.path.join(t, "systemd-run"),
+            "journalctl": os.path.join(t, "journalctl"),
+            "chattr": os.path.join(t, "chattr"),
+            "rebuild": "/x/nixos-rebuild", "path": "/x",
+        }, open(self.conf, "w"))
+        json.dump({"anchor": 1, "sent": 42}, open(os.path.join(t, "replay.json"), "w"))
+
+    def call(self, *argv):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = lab_ctl_root.main(list(argv), self.conf)
+        return code, json.loads(buf.getvalue())
+
+    def calls_text(self):
+        return open(self.calls).read() if os.path.exists(self.calls) else ""
+
+    def test_status(self):
+        code, out = self.call("status")
+        self.assertEqual(code, 0)
+        self.assertEqual(out["scenario"], "beaconing")
+        self.assertEqual(out["scenarios"], ["beaconing", "win-lateral"])
+        self.assertEqual(out["states"], ["beaconing", "win-lateral"])  # no symlink, no Upper
+        self.assertEqual(out["replaySent"], 42)
+        self.assertFalse(out["switch"]["ran"])
+
+    def test_unit_allowlist(self):
+        self.assertEqual(self.call("unit", "restart", "lab-replay.service")[0], 0)
+        self.assertIn("systemctl restart lab-replay.service", self.calls_text())
+        for bad in [("unit", "restart", "sshd.service"),
+                    ("unit", "restart", "lab-replay.service; id"),
+                    ("unit", "restart", "container@siem.service "),
+                    ("unit", "mask", "lab-replay.service"),
+                    ("unit", "start"), ("unit", "start", "a", "b")]:
+            self.assertEqual(self.call(*bad)[0], 1, bad)
+        self.assertNotIn("sshd", self.calls_text())
+
+    def test_unknown_command_and_extra_args(self):
+        self.assertEqual(self.call("bash")[0], 1)
+        self.assertEqual(self.call()[0], 1)
+        self.assertEqual(self.call("status", "x")[0], 1)
+
+    def test_switch(self):
+        code, out = self.call("switch", "win-lateral")
+        self.assertEqual(code, 0)
+        txt = self.calls_text()
+        self.assertIn("systemd-run --unit=lab-switch", txt)
+        self.assertIn("switch --flake path:%s/flake#lab-win-lateral" % self.t, txt)
+        for bad in ["../x", "nope", "win-lateral;id", "", "WIN", "baseline"]:
+            self.assertEqual(self.call("switch", bad)[0], 1, bad)
+
+    def test_refuses_while_switching(self):
+        open(self.active, "w").close()
+        for argv in [("switch", "win-lateral"), ("wipe", "win-lateral"),
+                     ("unit", "stop", "lab-replay.service")]:
+            code, out = self.call(*argv)
+            self.assertEqual(code, 1, argv)
+            self.assertIn("switch is running", out["error"])
+
+    def test_wipe_other_scenario_removes_dir(self):
+        code, out = self.call("wipe", "win-lateral")
+        self.assertEqual(code, 0)
+        self.assertFalse(out["current"])
+        self.assertFalse(os.path.exists(os.path.join(self.t, "state/win-lateral")))
+        self.assertTrue(os.path.exists(os.path.join(self.t, "state/beaconing")))
+        self.assertNotIn("systemctl stop", self.calls_text())
+
+    def test_wipe_current_keeps_dir_and_restarts_units(self):
+        code, out = self.call("wipe", "beaconing")
+        self.assertEqual(code, 0)
+        self.assertTrue(out["current"])
+        d = os.path.join(self.t, "state/beaconing")
+        self.assertTrue(os.path.isdir(d))
+        self.assertEqual(os.listdir(d), [])
+        lines = [l for l in self.calls_text().splitlines()
+                 if l.startswith("systemctl stop") or l.startswith("systemctl start")]
+        self.assertEqual(lines, [
+            "systemctl stop lab-replay.service", "systemctl stop container@siem.service",
+            "systemctl start container@siem.service", "systemctl start lab-replay.service"])
+
+    def test_wipe_validation(self):
+        for bad in ["evil", "..", "../state", "Upper", "missing", "", "beaconing/x"]:
+            self.assertEqual(self.call("wipe", bad)[0], 1, bad)
+        self.assertTrue(os.path.isdir("/tmp"))
+
+    def test_log(self):
+        code, out = self.call("log")
+        self.assertEqual(code, 0)
+        self.assertIn("line1", out["log"])
+
+
+class Web(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.t = tempfile.mkdtemp()
+        cls.passfile = os.path.join(cls.t, "admin")
+        with open(cls.passfile, "w") as f:
+            f.write(lab_ctl.hash_password("correct horse battery") + "\n")
+        cls.helper_calls = []
+
+        def helper(*args):
+            cls.helper_calls.append(args)
+            return 0, {"ok": True, "args": list(args)}
+
+        cls.auth = lab_ctl.Auth(cls.passfile)
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0),
+                                      lab_ctl.make_handler(cls.auth, helper))
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def req(self, method, path, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port)
+        h = dict(headers or {})
+        data = None
+        if body is not None:
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            h["Content-Type"] = "application/json"
+        c.request(method, path, data, h)
+        r = c.getresponse()
+        raw = r.read()
+        try:
+            js = json.loads(raw)
+        except ValueError:
+            js = None
+        return r.status, js, r, raw
+
+    def login(self):
+        self.auth.fails.clear()
+        st, js, r, _ = self.req("POST", "/api/login", {"password": "correct horse battery"})
+        self.assertEqual(st, 200)
+        cookie = r.getheader("Set-Cookie")
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        return cookie.split(";")[0], js["csrf"]
+
+    def test_page_and_headers(self):
+        st, _, r, raw = self.req("GET", "/")
+        self.assertEqual(st, 200)
+        self.assertIn(b"Lab control", raw)
+        self.assertEqual(r.getheader("X-Frame-Options"), "DENY")
+        self.assertIn("default-src 'none'", r.getheader("Content-Security-Policy"))
+
+    def test_api_needs_login(self):
+        for p in ["/api/status", "/api/log"]:
+            self.assertEqual(self.req("GET", p)[0], 401)
+        self.assertEqual(self.req("POST", "/api/unit", {"action": "stop", "unit": "x"})[0], 401)
+
+    def test_login_wrong_password_and_rate_limit(self):
+        self.auth.fails.clear()
+        for _ in range(5):
+            self.assertEqual(self.req("POST", "/api/login", {"password": "nope"})[0], 401)
+        # Correct password is also refused while the limit is hit.
+        self.assertEqual(self.req("POST", "/api/login", {"password": "correct horse battery"})[0], 429)
+        self.auth.fails.clear()
+
+    def test_csrf_and_origin(self):
+        cookie, csrf = self.login()
+        body = {"action": "restart", "unit": "lab-replay.service"}
+        self.assertEqual(self.req("POST", "/api/unit", body, {"Cookie": cookie})[0], 403)
+        self.assertEqual(self.req("POST", "/api/unit", body,
+                                  {"Cookie": cookie, "X-CSRF": "wrong"})[0], 403)
+        self.assertEqual(self.req("POST", "/api/unit", body,
+                                  {"Cookie": cookie, "X-CSRF": csrf,
+                                   "Origin": "http://evil.example"})[0], 403)
+        n = len(self.helper_calls)
+        st, js, _, _ = self.req("POST", "/api/unit", body, {"Cookie": cookie, "X-CSRF": csrf})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.helper_calls[n:], [("unit", "restart", "lab-replay.service")])
+
+    def test_routes_map_to_helper_subcommands(self):
+        cookie, csrf = self.login()
+        h = {"Cookie": cookie, "X-CSRF": csrf}
+        n = len(self.helper_calls)
+        self.req("POST", "/api/switch", {"scenario": "beaconing"}, h)
+        self.req("POST", "/api/wipe", {"scenario": "baseline"}, h)
+        self.req("GET", "/api/status", None, {"Cookie": cookie})
+        self.assertEqual(self.helper_calls[n:], [
+            ("switch", "beaconing"), ("wipe", "baseline"), ("status",)])
+        self.assertEqual(self.req("POST", "/api/rm", {}, h)[0], 404)
+
+    def test_bad_bodies(self):
+        cookie, csrf = self.login()
+        h = {"Cookie": cookie, "X-CSRF": csrf}
+        self.assertEqual(self.req("POST", "/api/unit", b"not json", h)[0], 400)
+        self.assertEqual(self.req("POST", "/api/unit", b"[1]", h)[0], 400)
+        self.assertEqual(self.req("POST", "/api/unit", b"x" * 5000, h)[0], 400)
+
+    def test_logout(self):
+        cookie, csrf = self.login()
+        self.assertEqual(self.req("POST", "/api/logout", {}, {"Cookie": cookie, "X-CSRF": csrf})[0], 200)
+        self.assertEqual(self.req("GET", "/api/status", None, {"Cookie": cookie})[0], 401)
+
+    def test_password_hash(self):
+        h = lab_ctl.hash_password("abc")
+        self.assertTrue(lab_ctl.check_password("abc", h))
+        self.assertFalse(lab_ctl.check_password("abd", h))
+        self.assertFalse(lab_ctl.check_password("abc", "garbage"))
+        self.assertFalse(lab_ctl.check_password("abc", "md5$1$2$3$4$5"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

@@ -1,0 +1,61 @@
+#+title: lab-ctl: web interface for controlling labs (design)
+#+date: 2026-12-21
+
+* Intent
+Start, stop, restart and switch labs from a browser instead of ssh. Admin only, reached over Tailscale.
+
+* Goals
+- One page: current scenario, state of its units, replay progress (events sent), buttons.
+- Actions: start / stop / restart the scenario's units; switch scenario; wipe a scenario's saved state.
+- Switch shows live rebuild output and survives the page's own service restarting.
+- Present in every scenario (module in modules/platform, option =lab.ctl.enable=, default true).
+
+* Non-goals
+- Guest access, several users, HTTPS (Tailscale already encrypts), editing nix, host reboot or poweroff.
+- Showing the replay answer key (stays =sudo lab-replay-key=).
+
+* Anti-goals
+- Any path to arbitrary commands, arbitrary unit names or arbitrary flake outputs.
+- Passwords or hashes in the repo or the nix store.
+
+* Approaches considered
+- A: root web service. Simplest, but a web bug means root.
+- B (chosen): web service as user =labctl=, sudo allows only fixed subcommands of one root helper that validates its arguments.
+- C: tab in the SIEM frontend. Rejected: SIEM is a per-scenario container and must not control the host.
+- D: Cockpit. Rejected: no scenario switching, heavy for 8 GB.
+
+* Design
+** Components
+- =modules/platform/ctl.nix=: option =lab.ctl.{enable,port}= (port 8080), user =labctl=, sudoers rules, service =lab-ctl=, generated config =/etc/lab-ctl/conf.json= with the unit allowlist (this scenario's =container@<name>= units and =lab-replay=).
+- =tools/lab_ctl.py=: stdlib HTTP server, one HTML page, small polling JS.
+- =tools/lab_ctl_root.py=: root helper (sudo, no password, only for =labctl=). Besides the read-only =status= and =log=:
+  - =unit <start|stop|restart> <unit>=: unit must be in the allowlist.
+  - =switch <scenario>=: scenario must be a directory under =/persist/homelab/scenarios=; refuses if =lab-switch= already runs; starts =systemd-run --unit=lab-switch nixos-rebuild switch --flake path:/persist/homelab#lab-<scenario>=. Transient unit, so the rebuild survives =lab-ctl= restarting.
+  - =wipe <scenario>=: empties =/persist/lab/state/<scenario>=; for the current scenario it stops the units first and starts them again afterwards.
+** Network
+Listens on 0.0.0.0:8080; the firewall opens the port only on =tailscale0= (and loopback for an ssh tunnel). Not on the LAN, not on =br-lab=, so containers and guests cannot reach it.
+** Authentication
+- Admin password hashed with scrypt, stored in =/var/lib/lab-ctl/admin= (0600, labctl; persisted). Set with =sudo lab-ctl-passwd=. No default password: until set, the page says so.
+- Session cookie (HttpOnly, SameSite=Strict), CSRF token on every POST, logins refused after 5 failures per minute.
+** Switch flow
+Pick scenario, confirm, helper starts =lab-switch=, page polls its journal through the helper, shows done or failed, reconnects if =lab-ctl= restarts.
+** Wipe flow
+Asks for confirmation, because it is irreversible.
+** Testing
+Unit tests for validation, allowlist and auth with a fake systemctl; evaluate and build all three scenarios on the laptop.
+
+* Addendum: guest portal (brief and SIEM as tabs)
+- =scenarios/<name>/brief.org=: spoiler-free task, connection hints, data tables, neutral example searches, questions. The README keeps the answer key and admin notes.
+- =modules/platform/brief.nix=: option =lab.brief.file=. The org file is rendered at build time (=tools/lab_brief.py --portal=) to one static page with two tabs, Brief and SIEM. nginx serves it on port 8081 (GET and HEAD only, no login, no state).
+- The SIEM tab is a frame that points at the same host name on port 5000 (=lab.brief.siemPort=). nginx forwards that port to the SIEM web interface in the container and nothing else; the backend on 8000 stays host-only. The SIEM's =X-Frame-Options= header is dropped so it can be framed. The SIEM login remains its only protection.
+- Guests then need only Tailscale and a browser: no ssh tunnel, no host account. The ACL grant is =tcp:8081= and =tcp:5000=; never 8080 (lab-ctl admin).
+- Separate from lab-ctl on purpose.
+- Baseline has no brief, so no nginx runs there. A scenario without the SIEM would get a brief-only page.
+- Colours are taken from the Mini SIEM login page. Always dark, like the SIEM.
+- To verify on the host after deploying: the SIEM's cookies and links work inside the frame (same host name, other port), and its CSP has no =frame-ancestors= (otherwise the proxy must drop that too).
+
+* Defaults chosen
+- Briefs say "eight hours back" and "50 minutes": hard-coded to the current replay defaults.
+- Port 8080.
+- Wipe action included in this version.
+- Units limited to the current scenario's containers plus the replay.

@@ -8,6 +8,8 @@ A single-machine security lab on NixOS: a host that boots from a clean root ever
 - *Isolated by default:* the lab network has no route out (=lab.isolation = "full"=). A scenario can raise it to NAT or LAN access explicitly.
 - *Own SIEM in every lab:* [[https://github.com/gregoryhugaerts/mini-siem][mini-siem]] runs in a container with API key and user logins, generated on first boot and kept outside the repo.
 - *Generated logs for blue-team labs:* a scenario can ship a Python generator instead of victim machines. Logs are loaded as history, then the scenario plays out in real time (modes: =hybrid=, =bulk=, =live=).
+- *Admin page:* a small web interface to start, stop, restart and switch labs and to wipe their state (=modules/platform/ctl.nix=, port 8080). It runs unprivileged; a root helper validates every action.
+- *Guest portal:* one page with a spoiler-free brief and the SIEM as tabs (=modules/platform/brief.nix=, port 8081, with the SIEM proxied on 5000). Guests need only Tailscale and a browser.
 - *Remote access:* Tailscale subnet route for the lab network, WireGuard for an attack laptop, unprivileged guest accounts for colleagues who may only use running labs.
 
 * Scenarios
@@ -16,16 +18,17 @@ A single-machine security lab on NixOS: a host that boots from a clean root ever
 | baseline    | container | one web container, proves the platform works                                                       |
 | beaconing   | generated | four C2 implants of rising stealth hidden among legitimate periodic traffic (proxy, DNS, flow, Sysmon) |
 | win-lateral | generated | password spray, remote service execution, credential dumping and a new Domain Admin (Windows logs) |
-Each generated scenario has a README with the exercise, and an answer key that only root can read on the host.
+Each generated scenario has a README with the exercise, a =brief.org= for guests, and an answer key that only root can read on the host.
 
 * Layout
 #+begin_example
 flake.nix              one NixOS system per (host, scenario)
 hosts/lab/             the machine: disk layout, hardware, users
 modules/               impermanence, guest accounts, secrets
-modules/platform/      lab network, SIEM container, replay, shipper, Tailscale, attacker access
-scenarios/<name>/      one lab each (default.nix, plus gen.py for generated ones)
-tools/                 log replay, log shipper, SIEM client, beacon detector
+modules/platform/      lab network, SIEM container, replay, shipper, admin page, guest portal, Tailscale, attacker access
+scenarios/<name>/      one lab each (default.nix, plus gen.py and brief.org for generated ones)
+tools/                 log replay, log shipper, SIEM client, beacon detector, admin page, brief renderer, tests
+notes/                 design notes
 pkgs/                  mini-siem packaging
 INSTALL.org            installation (USB or headless) and operations
 #+end_example

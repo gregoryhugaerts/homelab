@@ -1,0 +1,41 @@
+#+TITLE: Brief: win-lateral
+
+* Task
+A small Windows domain (corp.lab) works through a normal day, then an intruder moves through it. The Windows event logs are in the SIEM. The goal is to find the intrusion, rebuild the timeline and write detections that would have caught each step without flagging the normal admin work.
+
+* How to connect
+Open the *SIEM* tab at the top of this page and log in with the account the lab admin made for you. You cannot see anything outside the SIEM, so everything you need is in the logs.
+Time starts eight hours back. The history is already loaded; the rest plays out live over the next 50 minutes, so new events keep arriving while you work.
+
+* The network (exists only in the logs)
+| Host    | Address    | Role                         |
+|---------+------------+------------------------------|
+| DC01    | 10.20.0.10 | domain controller            |
+| FS01    | 10.20.0.20 | file server                  |
+| BACKUP01| 10.20.0.50 | runs the scheduled backup job|
+| WS01-05 | 10.20.0.31-35 | workstations (one user each) |
+
+* The data
+Three sources, one per Windows channel:
+| Source           | Events                                                    |
+|------------------+-----------------------------------------------------------|
+| lab-win-security | 4624, 4625, 4672, 4688, 4720, 4724, 4728, 4768, 5140      |
+| lab-win-sysmon   | 1 (process), 3 (network), 10 (process access), 11 (file)  |
+| lab-win-system   | 7045 (service installed)                                  |
+Fields use the Windows names: =EventID= (a string), =Computer=, =TargetUserName=, =LogonType=, =IpAddress=, =NewProcessName=, =CommandLine=, =ParentProcessName=, =ServiceName= and so on.
+
+* Useful searches
+The SIEM's own query help lists the full syntax. =EventID= matches as text or number.
+- =source = "lab-win-security" and data.EventID = 4625 and timestamp > now-15m=
+- =data.EventID = 4624 and data.LogonType = "3"=
+- =data.EventID = 4688 and data.Computer ~ "WS01"=
+- =data.EventID = 7045=
+- =source = "lab-win-security" | stats count by data.EventID | sort -count=
+
+* Questions to answer
+1. Which account was compromised first, and from where?
+2. How did the attacker get code running on FS01?
+3. Which credentials were stolen, and how do you know?
+4. What did the attacker do on the domain controller?
+5. Which of these look malicious but are normal here (and why)?
+Then write one detection per step and test it against the history: how many false positives does each give?

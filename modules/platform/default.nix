@@ -4,7 +4,7 @@ let
   subnet = "10.77.0.0/24";
 in
 {
-  imports = [ ./attacker.nix ./tailscale.nix ./shipper.nix ./siem.nix ./replay.nix ];
+  imports = [ ./attacker.nix ./tailscale.nix ./shipper.nix ./siem.nix ./replay.nix ./ctl.nix ./brief.nix ];
 
   options.lab = {
     scenario = lib.mkOption {
