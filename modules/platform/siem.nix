@@ -60,9 +60,10 @@ in
   config = lib.mkIf cfg.enable {
     lab.shipper.url = lib.mkDefault "http://${ip}:8000";
 
-    # Guests get the web interface (read-only: it only searches, behind a login of
-    # their own) through `ssh -L`, and nothing else. They are also blocked from the
-    # backend API port, as a second layer behind the API key.
+    # Guests get the web interface (behind a login of their own) through `ssh -L`, and
+    # nothing else. It is not read-only: any SIEM login can search, create, change and
+    # delete rules, and change alerts (deleting a rule deletes its alerts too). Guests
+    # are also blocked from the backend API port, as a second layer behind the API key.
     lab.guest.forwardPorts = [ "${ip}:5000" ];
     lab.guest.outputRules = ''
       meta skgid 5000 ip daddr ${ip} tcp dport 8000 drop
@@ -105,6 +106,8 @@ in
           wantedBy = [ "multi-user.target" ];
           after = [ "mini-siem.service" ];
           environment.MINI_SIEM_API_URL = "http://127.0.0.1:8000";
+          # Backtests can take longer than the frontend's default 10 s; stay under nginx's 60 s.
+          environment.MINI_SIEM_API_TIMEOUT = "55";
           serviceConfig = {
             ExecStart = frontendStart;
             LoadCredential = [

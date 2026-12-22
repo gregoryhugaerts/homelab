@@ -63,11 +63,11 @@
     "mini-siem": {
       "flake": false,
       "locked": {
-        "lastModified": 1797883966,
-        "narHash": "sha256-lwW5mDXT7aisC7ExCmPgjEYDHaRhQzPBSKi5LJJzOXM=",
+        "lastModified": 1797972362,
+        "narHash": "sha256-+UgODXChR/8g8UVsoXU+ft2xWd7gmnfUJtBdKmKCA4I=",
         "owner": "gregoryhugaerts",
         "repo": "mini-siem",
-        "rev": "9ae406d1f994c3d83c75a2dd27191705872188f1",
+        "rev": "8bda04bccb458576defdc9bf226a9efa2721324e",
         "type": "github"
       },
       "original": {
@@ -79,11 +79,11 @@
     "mini-siem-frontend": {
       "flake": false,
       "locked": {
-        "lastModified": 1797883966,
-        "narHash": "sha256-6pzAz/zNUk8UwbglSuWt3dsi985d6CLhPbiDg0+SHSw=",
+        "lastModified": 1797972362,
+        "narHash": "sha256-c7x0PNBTAPyGeT7Ab8bTdMczCoRO+v2jqhrfEOBa5n8=",
         "owner": "gregoryhugaerts",
         "repo": "mini-siem-frontend",
-        "rev": "ce4c1d4f06fd8b5e19b7413b38b12675fda5ea28",
+        "rev": "0870339dd403de8f92254d57531610951268db12",
         "type": "github"
       },
       "original": {
