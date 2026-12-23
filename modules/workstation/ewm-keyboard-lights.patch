@@ -1,0 +1,47 @@
+Turn the Num Lock and Caps Lock lights on and off. EWM keeps track of both locks but
+never tells the keyboard, so the lights stay as they were at login.
+
+diff -ru a/src/handlers/mod.rs b/src/handlers/mod.rs
+--- a/src/handlers/mod.rs	2026-12-23 20:19:52.545607081 +0100
++++ b/src/handlers/mod.rs	2026-12-23 20:19:52.578962312 +0100
+@@ -14,10 +14,12 @@
+ use smithay::backend::input::{InputEvent, TabletToolDescriptor};
+ use smithay::desktop::{PopupKind, PopupManager};
+ use smithay::input::dnd::{DnDGrab, DndGrabHandler, DndTarget};
++use smithay::input::keyboard::LedState;
+ use smithay::input::pointer::{CursorImageStatus, PointerHandle};
+ use smithay::input::tablet::TabletSeatHandler;
+ use smithay::input::{Seat, SeatHandler, SeatState, dnd};
+ use smithay::output::Output;
++use smithay::reexports::input::DeviceCapability;
+ use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
+ use smithay::reexports::wayland_server::Resource;
+ use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
+@@ -105,6 +107,14 @@
+         self.ewm.cursor_manager.set_cursor_image(image);
+         self.ewm.queue_redraw_all();
+     }
++
++    fn led_state_changed(&mut self, _seat: &Seat<Self>, led_state: LedState) {
++        for device in &self.ewm.libinput_devices {
++            if device.has_capability(DeviceCapability::Keyboard) {
++                device.clone().led_update(led_state.into());
++            }
++        }
++    }
+ }
+ 
+ impl TabletSeatHandler for State {
+diff -ru a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs	2026-12-23 20:19:52.546956226 +0100
++++ b/src/input/mod.rs	2026-12-23 20:19:52.580369236 +0100
+@@ -426,6 +426,9 @@
+                 {
+                     warn!("tablet tool device has no size");
+                 }
++                if device.has_capability(libinput::DeviceCapability::Keyboard) {
++                    device.led_update(self.ewm.keyboard.led_state().into());
++                }
+                 self.ewm.libinput_devices.insert(device.clone());
+             }
+             InputEvent::DeviceRemoved { device } => {

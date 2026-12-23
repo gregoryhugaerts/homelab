@@ -262,7 +262,7 @@ Both listen on all addresses, but the firewall opens their ports on =tailscale0=
 - Tests: =python3 tools/test_lab_ctl.py= and =python3 tools/test_lab_brief.py=.
 
 * 15. Workstation VM (ops-blue1)
-=ops-blue1= is the analyst workstation: an Xfce desktop, the detection tools, and what is needed to build and administer the lab. The name decides what a machine in =hosts/= is: =lab-*= machines are combined with every scenario, the others are workstations without scenarios.
+=ops-blue1= is the analyst workstation: Emacs as window manager with Xfce as the second choice, the detection tools, and what is needed to build and administer the lab. The name decides what a machine in =hosts/= is: =lab-*= machines are combined with every scenario, the others are workstations without scenarios.
 - =modules/workstation/=: desktop, shell, editor, network. Shared by every workstation.
 - =modules/roles/<role>.nix=: the tools for one role. Now =blue= (detection and lab administration) and =ctf=. A new role is one file here plus a machine that imports it.
 - =hosts/<name>/default.nix=: host name and roles. =hosts/<name>/hardware/<hardware>.nix=: what it runs on. Each hardware file becomes an output =<name>-<hardware>=: =ops-blue1-vm=, =ops-blue1-laptop= and =ops-blue1-usb=.
@@ -282,13 +282,37 @@ sudo nixos-rebuild switch --flake ~/projects/homelab#ops-blue1-vm  # apply chang
 #+end_src
 Personal settings (editor, git) are not part of this repo.
 ** CTFs and TryHackMe
-The tools are in a shell, not installed (=pkgs/ctf-tools.nix=):
+The tools are in a shell, not installed (=pkgs/ctf-tools.nix=). The =ctf= command (=modules/roles/ctf.nix=) opens it from any folder and expects this repo in =~/projects/homelab=. Without it: =nix develop path:$HOME/projects/homelab#ctf -c zsh=. The first start downloads about 11 GB.
 #+begin_src sh
-nix develop ~/projects/homelab#ctf -c zsh   # wordlists are in $SECLISTS
-sudo openvpn <file>.ovpn                    # TryHackMe or Hack The Box, in another terminal
-penelope -p 4444,4445                       # reverse shell handler, default port 4444
+ctf                                         # opens the shell; wordlists are in $SECLISTS
+ctf nmap --version                          # or run one tool
 #+end_src
-=modules/roles/ctf.nix= opens TCP 80, 443, 445, 4444-4450, 8000 and 9001 on =tun0= only, for reverse shells and file transfers. Penelope also listens on the other interfaces, but the firewall blocks those. Room host names can go in =/etc/hosts= by hand; the next rebuild or reboot resets it. Rooms and the lab both use 10.x addresses: if one becomes unreachable while the VPN is up, look for overlapping routes with =ip route=.
+=room= (=pkgs/room.sh=) keeps the target and the VPN of the room you are in and runs the usual steps with them. Its state is one file in =~/.local/state/room=, so every terminal and the Emacs menu share it. =room help= lists everything.
+#+begin_src sh
+room new k2                                 # folder ~/rooms/k2, or give one as second argument
+room vpn up ~/Downloads/<file>.ovpn         # TryHackMe or Hack The Box; later just: room vpn up
+room target 10.10.1.2 k2.thm                # then: room hosts add
+room scan                                   # nmap, saved in the room folder
+room listen                                 # Penelope on the VPN address, port 4444
+room                                        # shows room, target and VPN
+#+end_src
+- The VPN runs as the service =room-vpn= (log: =journalctl -u room-vpn=) and always uses =tun0=, because the firewall opens ports there only. The room cannot change the default route or DNS, and scripts in the =.ovpn= file do not run.
+- =room serve= shares only the =www= folder of the room: other players can reach that address.
+- In Emacs, =C-c p= opens the same actions as a menu (part of my Emacs settings, not in this repo). Notes are Denote files in =~/Org/pentest=.
+- Test with a real OpenVPN server in two VMs: =nix build .#checks.x86_64-linux.room=.
+
+=modules/roles/ctf.nix= opens TCP 80, 443, 445, 4444-4450, 8000 and 9001 on =tun0= only, for reverse shells and file transfers. =/etc/hosts= can be changed by hand too; the next rebuild or reboot resets it. Rooms and the lab both use 10.x addresses. Tailscale's routes win, so the lab stays reachable while the VPN is up; =room= warns when a target is not reached through the VPN.
+** Emacs as window manager (EWM)
+=ewm= is the default desktop: it is selected again after every boot. If Emacs does not start, pick =Xfce Session= with the icon at the top right of the login screen. The USB stick and the VM start Xfce. EWM is a Wayland desktop that runs inside Emacs and uses the normal Emacs settings; windows of other programs are Emacs buffers. What this machine adds is in =modules/workstation/ewm.nix=, with the reason for each setting.
+- =Super+D= starts a program, =C-x b= switches, =C-x 2= and =C-x 3= split, =Super+F= is full screen, =S-Super+Space= makes a window float or not, =Super+L= locks. =C-x C-c= logs out. A full-screen program such as Burp at its first start gets all other keys: press =Super+F= first.
+- Network: =Network= in the launcher, there is no tray. Clock and battery are in the mode line.
+- If Emacs hangs, other programs, the volume keys and the lock keep working, but switching windows waits for Emacs. If Emacs crashes, every program in the session is lost and the login screen comes back.
+- =Print Screen= takes a picture of the whole screen, =Shift+Print Screen= of an area picked with the mouse (=Esc= cancels). Both save to =~/Pictures= and copy. From a terminal: =grim -g "$(slurp)" file.png=; =import= does not work here.
+- The volume and brightness keys show a bar at the bottom: grey for volume, blue for the microphone, red for muted, yellow for brightness.
+- File dialogs in Firefox come from the GTK portal. EWM's own setting needs GNOME's file manager.
+- =ewm-keyboard-lights.patch= makes EWM switch the Num Lock and Caps Lock lights. If an EWM update fails to build on it, check whether EWM does this itself by now and drop the patch.
+- After a new major version of Emacs, run =M-x package-recompile-all= once. Packages compiled for the old version can fail at random.
+- Tested in a virtual machine, and on the laptop since 2026-12-23: lock, sleep with the lid, network, copying from Firefox, brightness and volume keys. Tested in the virtual machine only: the bar for volume and mute, the Num Lock and Caps Lock lights, the screenshot keys, the file dialog in Firefox.
 ** Access to the lab host
 A workstation has its own SSH key, made on the machine itself (=ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_<name>=). Add only the public half to =keys.nix=. It works once the lab host has been rebuilt with that file. To revoke it, remove the line and rebuild the host. A VM needs a key of its own; it reaches the host through the network of the machine it runs on. Tailscale is installed but not joined (=sudo tailscale up --accept-routes=).
 ** The laptop version
@@ -320,7 +344,8 @@ Choose a disk passphrase that types the same on a QWERTY and an AZERTY keyboard.
 - On an empty virtual NVMe disk: install, unlock with a Belgian keyboard, login, three reboots, the wipe, =old-root=, =change-password=, and =nixos-rebuild switch= from inside. A simulated lid switch suspends it and the lock screen comes up, on the stick and on the installed system (the virtual machine cannot do the hardware part of the sleep).
 - On the real laptop, from the stick: Wi-Fi, Bluetooth, sound, microphone, camera, brightness and volume keys, and suspending with the lid with the lock after waking.
 - On the real laptop, installed: unlock, login, Wi-Fi, no failed services, files restored from the backup, all three lab scenarios build, and login on the lab host with the laptop's own key.
-- Not tested: the wipe on the real laptop over several reboots, and battery life.
+- On the real laptop, after a restart: =/= was empty again and =/home= was kept.
+- Not tested: battery life.
 
 * 16. Backup
 =tools/lab-backup.sh= writes an encrypted restic backup to a USB drive, checks it and does a test restore. The paths in =sources= are examples from my laptop: adjust them first.

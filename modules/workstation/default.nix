@@ -4,6 +4,8 @@
   # network. No hardware, no role-specific tools and no secrets.
   # Personal settings (Emacs, git) are kept outside this repo; this module only
   # installs the programs.
+  imports = [ ./ewm.nix ];
+
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   nix.settings.auto-optimise-store = true;
 

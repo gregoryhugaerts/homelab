@@ -6,5 +6,7 @@
     <property name="lid-action-on-ac" type="uint" value="1"/>
     <property name="lid-action-on-battery" type="uint" value="1"/>
     <property name="lock-screen-suspend-hibernate" type="bool" value="true"/>
+    <!-- Percentage next to the battery icon in the panel. -->
+    <property name="show-panel-label" type="int" value="1"/>
   </property>
 </channel>

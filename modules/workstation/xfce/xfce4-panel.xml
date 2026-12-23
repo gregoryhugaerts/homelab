@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<!-- Xfce's default panels plus the volume button (plugin-19). The volume keys only work
-     while that button is on a panel. -->
+<!-- Xfce's default panels plus the volume button (plugin-19) and the battery (plugin-20).
+     The volume keys only work while the volume button is on a panel. -->
 <channel name="xfce4-panel" version="1.0">
   <property name="configver" type="int" value="2"/>
   <property name="panels" type="array">
@@ -22,6 +22,7 @@
         <value type="int" value="5"/>
         <value type="int" value="6"/>
         <value type="int" value="19"/>
+        <value type="int" value="20"/>
         <value type="int" value="7"/>
         <value type="int" value="8"/>
         <value type="int" value="9"/>
@@ -98,5 +99,6 @@
       <property name="enable-keyboard-shortcuts" type="bool" value="true"/>
       <property name="show-notifications" type="bool" value="true"/>
     </property>
+    <property name="plugin-20" type="string" value="power-manager-plugin"/>
   </property>
 </channel>

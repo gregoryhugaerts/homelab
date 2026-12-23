@@ -1,9 +1,23 @@
 { pkgs, ... }:
 {
   # CTF role: what `nix develop .#ctf` cannot do from a shell. The tools themselves are
-  # in pkgs/ctf-tools.nix. Room VPNs: `sudo openvpn <file>.ovpn`, or import the file in
-  # the network menu.
-  environment.systemPackages = [ pkgs.openvpn ];
+  # in pkgs/ctf-tools.nix. `room` keeps the target and the VPN of the current room and
+  # runs the usual steps; the Emacs menu is a front end for it.
+  environment.systemPackages = [
+    pkgs.openvpn
+    # `ctf` opens the tool shell from any folder, `ctf <command>` runs one tool in it.
+    # The profile keeps the downloaded tools (11 GB) out of Nix's garbage collection.
+    (pkgs.writeShellApplication {
+      name = "ctf";
+      text = ''
+        [ $# -gt 0 ] || set -- zsh
+        profile=''${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles/ctf
+        mkdir -p "$(dirname "$profile")"
+        exec nix develop "path:$HOME/projects/homelab#ctf" --profile "$profile" -c "$@"
+      '';
+    })
+    (pkgs.callPackage ../../pkgs/room.nix { })
+  ];
   networking.networkmanager.plugins = [ pkgs.networkmanager-openvpn ];
 
   # A real file instead of a read-only link, so room host names can be added by hand.

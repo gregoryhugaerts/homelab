@@ -74,7 +74,9 @@ in
   # Live session: logs in by itself, nothing kept, nothing listening on the network.
   # The screen lock is on, as on the installed laptop, so closing the lid can be checked
   # completely. It needs some password: "live". It exists on the stick only.
+  # Xfce, not EWM: it also has to work on a machine without usable graphics drivers.
   services.displayManager.autoLogin = { enable = true; user = "gregory"; };
+  services.displayManager.defaultSession = lib.mkForce "xfce";
   security.sudo.wheelNeedsPassword = false;
   users.users.gregory.initialPassword = "live";
 }

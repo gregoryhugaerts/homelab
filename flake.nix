@@ -13,6 +13,11 @@
       url = "github:Mic92/sops-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Emacs as window manager, a second desktop on the workstations (modules/workstation/ewm.nix).
+    ewm = {
+      url = "github:ezemtsov/ewm";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # The SIEM that runs in the lab (modules/platform/siem.nix). Plain source trees, not flakes.
     mini-siem = { url = "github:gregoryhugaerts/mini-siem"; flake = false; };
     mini-siem-frontend = { url = "github:gregoryhugaerts/mini-siem-frontend"; flake = false; };
@@ -93,6 +98,10 @@
 
       packages.${system}.installer-iso =
         self.nixosConfigurations.installer.config.system.build.isoImage;
+
+      # The room command against a real OpenVPN server, in two small VMs: nix build .#checks.x86_64-linux.room
+      checks.${system}.room =
+        nixpkgs.legacyPackages.${system}.testers.runNixOSTest ./tests/room.nix;
 
       # CTF and TryHackMe tools on demand, nothing installed: nix develop .#ctf -c zsh
       devShells.${system}.ctf =

@@ -20,6 +20,26 @@
         "type": "github"
       }
     },
+    "ewm": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797943940,
+        "narHash": "sha256-YhNIgW2ahiCAj/l6ELsQ6dnyY7CKY2xh7+wzbtRP5lw=",
+        "owner": "ezemtsov",
+        "repo": "ewm",
+        "rev": "712d0212aca9d2c12a50f1fda7b3e64195e502c9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ezemtsov",
+        "repo": "ewm",
+        "type": "github"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -127,6 +147,7 @@
     "root": {
       "inputs": {
         "disko": "disko",
+        "ewm": "ewm",
         "impermanence": "impermanence",
         "mini-siem": "mini-siem",
         "mini-siem-frontend": "mini-siem-frontend",
