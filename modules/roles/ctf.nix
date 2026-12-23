@@ -12,5 +12,9 @@
 
   # Listeners for reverse shells and file transfers, reachable only through the VPN.
   # Other players may be on that network too: stop a listener when you are done.
-  networking.firewall.interfaces.tun0.allowedTCPPorts = [ 80 443 445 4444 8000 9001 ];
+  # 4444-4450: Penelope (default 4444), several shells at once.
+  networking.firewall.interfaces.tun0 = {
+    allowedTCPPorts = [ 80 443 445 8000 9001 ];
+    allowedTCPPortRanges = [{ from = 4444; to = 4450; }];
+  };
 }

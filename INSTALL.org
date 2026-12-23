@@ -286,16 +286,18 @@ The tools are in a shell, not installed (=pkgs/ctf-tools.nix=):
 #+begin_src sh
 nix develop ~/projects/homelab#ctf -c zsh   # wordlists are in $SECLISTS
 sudo openvpn <file>.ovpn                    # TryHackMe or Hack The Box, in another terminal
+penelope -p 4444,4445                       # reverse shell handler, default port 4444
 #+end_src
-=modules/roles/ctf.nix= opens TCP 80, 443, 445, 4444, 8000 and 9001 on =tun0= only, for reverse shells and file transfers. Room host names can go in =/etc/hosts= by hand; the next rebuild or reboot resets it. Rooms and the lab both use 10.x addresses: if one becomes unreachable while the VPN is up, look for overlapping routes with =ip route=.
+=modules/roles/ctf.nix= opens TCP 80, 443, 445, 4444-4450, 8000 and 9001 on =tun0= only, for reverse shells and file transfers. Penelope also listens on the other interfaces, but the firewall blocks those. Room host names can go in =/etc/hosts= by hand; the next rebuild or reboot resets it. Rooms and the lab both use 10.x addresses: if one becomes unreachable while the VPN is up, look for overlapping routes with =ip route=.
 ** Access to the lab host
-The VM has its own SSH key, made inside the VM (=ssh-keygen -t ed25519=). Add only the public half to =keys.nix=. It works once the lab host has been rebuilt with that file. To revoke it, remove the line and rebuild the host. The VM reaches the host through the network of the machine it runs on. Tailscale is installed but not joined (=sudo tailscale up --accept-routes=).
+A workstation has its own SSH key, made on the machine itself (=ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_<name>=). Add only the public half to =keys.nix=. It works once the lab host has been rebuilt with that file. To revoke it, remove the line and rebuild the host. A VM needs a key of its own; it reaches the host through the network of the machine it runs on. Tailscale is installed but not joined (=sudo tailscale up --accept-routes=).
 ** The laptop version
 =ops-blue1-laptop= is the same workstation on the real HP ProBook 650 G4. =ops-blue1-usb= is a USB stick with the same desktop, plus the finished laptop system and its installer.
 - =modules/hardware/probook-650-g4.nix=: Wi-Fi, graphics, Bluetooth, battery, BIOS updates.
 - =modules/workstation/encrypted-disk.nix=: the disk layout. Everything except the boot partition is encrypted. =/= starts empty at every boot. Kept: =/home=, =/nix=, and under =/persist= the Wi-Fi and VPN profiles, Bluetooth pairings, Tailscale login, logs and machine-id.
 - Something lost by a reboot? =sudo old-root= mounts the previous =/= read-only at =/run/old-root=, until the next reboot.
 - Accounts come from the flake, so =passwd= does not last. Use =sudo change-password=.
+- Closing the lid suspends, and waking asks for the password. With an external monitor connected the lid is ignored. Xfce's own default only locks the screen; =modules/workstation/xfce/xfce4-power-manager.xml= changes that. The files in that directory are defaults: a setting changed in the desktop wins.
 *** Make the stick (8 GB or larger, everything on it is erased)
 Do not use the backup drive.
 #+begin_src sh
@@ -304,15 +306,21 @@ lsblk -o NAME,SIZE,MODEL,TRAN          # find the stick
 sudo dd if=$(ls ~/.local/share/homelab-vm/usb/iso/*.iso) of=/dev/<stick> bs=4M status=progress conv=fsync
 #+end_src
 *** Check the hardware (changes nothing on the laptop)
-Start from the stick (F9 at power-on for the boot menu; Secure Boot must be off) and check Wi-Fi, sound, camera, Bluetooth, brightness keys, and closing and opening the lid. Then power off; the installed system starts again without the stick.
+Start from the stick (F9 at power-on for the boot menu; Secure Boot must be off) and check Wi-Fi, sound, camera (=Camera= in the menu), Bluetooth, brightness and volume keys, and closing and opening the lid. The lock screen on the stick takes the password =live=; it also appears after a few minutes without input. =cat /sys/power/suspend_stats/success= counts the completed suspends. Then power off; the installed system starts again without the stick.
 *** Install (erases the laptop's disk)
-Only after a fresh backup with a passed test restore, and a full image of the old disk. In the terminal on the stick:
+Only after a fresh backup with a passed test restore. In the terminal on the stick:
 #+begin_src sh
 install-ops-blue1
 #+end_src
 It shows the disk, waits for =ERASE=, then asks for a disk passphrase and a login password. It needs no network and took 6 minutes in the trial. Without the disk passphrase the data cannot be recovered.
+
+Choose a disk passphrase that types the same on a QWERTY and an AZERTY keyboard. The installer says that the passphrase question at start-up uses the Belgian layout, and in the virtual machine it did, but on the real laptop a passphrase was refused at start-up. The cause was not investigated, so do not rely on the layout.
 *** Status
-Tested on an empty virtual NVMe disk: install, unlock with a Belgian keyboard, login, three reboots, the wipe, =old-root=, =change-password=, and =nixos-rebuild switch= from inside. Not tested: anything that needs the real hardware (Wi-Fi, Bluetooth, sound, sleep, battery).
+=ops-blue1= has run on the real laptop since 2026-12-23, installed from the stick.
+- On an empty virtual NVMe disk: install, unlock with a Belgian keyboard, login, three reboots, the wipe, =old-root=, =change-password=, and =nixos-rebuild switch= from inside. A simulated lid switch suspends it and the lock screen comes up, on the stick and on the installed system (the virtual machine cannot do the hardware part of the sleep).
+- On the real laptop, from the stick: Wi-Fi, Bluetooth, sound, microphone, camera, brightness and volume keys, and suspending with the lid with the lock after waking.
+- On the real laptop, installed: unlock, login, Wi-Fi, no failed services, files restored from the backup, all three lab scenarios build, and login on the lab host with the laptop's own key.
+- Not tested: the wipe on the real laptop over several reboots, and battery life.
 
 * 16. Backup
 =tools/lab-backup.sh= writes an encrypted restic backup to a USB drive, checks it and does a test restore. The paths in =sources= are examples from my laptop: adjust them first.
@@ -320,7 +328,7 @@ Tested on an empty virtual NVMe disk: install, unlock with a Belgian keyboard, l
 tools/lab-backup.sh                  # this laptop
 tools/lab-backup.sh admin@<lab-ip>   # the same, plus /persist from the lab host
 #+end_src
-The passphrase is asked for at the start and never written to disk. =LAB_BACKUP_REPO= sets another location.
+The passphrase is asked for at the start and never written to disk. =LAB_BACKUP_REPO= sets another location; NixOS mounts USB drives under =/run/media/$USER/= instead of the default =/media/$USER/=. After an install, restore the files with =restic -r <repo> restore --tag laptop latest:$HOME --target $HOME=.
 
 * Known open points
 - Isolation levels =nat= and =lan= need =lab.uplink = "<nic>"= in =hosts/lab-blue1/default.nix=. The build fails by design if it is missing.

@@ -45,4 +45,4 @@ INSTALL.org            installation (USB or headless) and operations
 Read =INSTALL.org=. Before building, set your own values: =keys.nix= (SSH public key), =hosts/lab-blue1/disko.nix= (target disk, which is erased), and optionally =guests.nix=. Secrets (SIEM key and logins, guest password hashes, Tailscale key) are never in this repository.
 
 * Status
-Installed and running on a small x86 machine (8 GB RAM, NVMe). =ops-blue1= runs as a VM; its laptop version is tested on a virtual disk, not on the real laptop yet. Not yet exercised: the WireGuard attacker route and sops-nix secrets. The generated scenarios are synthetic: no real malware, only logs.
+Installed and running on a small x86 machine (8 GB RAM, NVMe). =ops-blue1= runs on a real laptop (HP ProBook 650 G4), installed from its own USB installer; it also runs as a VM. Not yet exercised: the WireGuard attacker route and sops-nix secrets. The generated scenarios are synthetic: no real malware, only logs.

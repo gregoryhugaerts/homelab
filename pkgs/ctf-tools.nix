@@ -56,6 +56,7 @@ pkgs: with pkgs; [
   ligolo-ng
   metasploit
   netcat-openbsd
+  penelope # reverse shell handler: `penelope`, listens on 4444
   proxychains-ng
   rockyou # $ROCKYOU in the shell
   seclists # $SECLISTS in the shell

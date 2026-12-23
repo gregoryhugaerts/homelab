@@ -71,8 +71,10 @@ in
 
   environment.systemPackages = [ installer ];
 
-  # Live session: no password, nothing kept, nothing listening on the network.
+  # Live session: logs in by itself, nothing kept, nothing listening on the network.
+  # The screen lock is on, as on the installed laptop, so closing the lid can be checked
+  # completely. It needs some password: "live". It exists on the stick only.
   services.displayManager.autoLogin = { enable = true; user = "gregory"; };
   security.sudo.wheelNeedsPassword = false;
-  services.xserver.desktopManager.xfce.enableScreensaver = false;
+  users.users.gregory.initialPassword = "live";
 }

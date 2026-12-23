@@ -85,6 +85,7 @@
     nodejs
     python3
     ripgrep
+    snapshot # camera app, "Camera" in the menu
     tmux
     unzip
     uv
