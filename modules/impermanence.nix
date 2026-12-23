@@ -8,7 +8,7 @@
   boot.initrd.systemd.services.rollback-root = {
     description = "Reset btrfs root subvolume to the blank snapshot";
     wantedBy = [ "initrd.target" ];
-    # Device unit for /dev/disk/by-partlabel/disk-main-nixos (see hosts/lab/disko.nix).
+    # Device unit for /dev/disk/by-partlabel/disk-main-nixos (see hosts/lab-blue1/disko.nix).
     requires = [ "dev-disk-by\\x2dpartlabel-disk\\x2dmain\\x2dnixos.device" ];
     after = [ "dev-disk-by\\x2dpartlabel-disk\\x2dmain\\x2dnixos.device" ];
     # Must finish before the real root is mounted.
@@ -68,7 +68,7 @@
     deps = [ "etc" ];
   };
 
-  # Host SSH key is read directly from /persist (see hosts/lab and modules/secrets.nix),
+  # Host SSH key is read directly from /persist (see hosts/lab-blue1 and modules/secrets.nix),
   # so it is available before any bind mount exists.
 
   # RAM is tight (8 GB), so compressed swap in memory.

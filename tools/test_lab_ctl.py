@@ -50,7 +50,7 @@ esac
         self.conf = os.path.join(t, "conf.json")
         json.dump({
             "units": ["container@siem.service", "lab-replay.service"],
-            "scenario": "beaconing", "host": "lab",
+            "scenario": "beaconing", "host": "lab-blue1",
             "flakeDir": os.path.join(t, "flake"), "stateRoot": os.path.join(t, "state"),
             "replayState": os.path.join(t, "replay.json"),
             "systemctl": os.path.join(t, "systemctl"),
@@ -100,7 +100,7 @@ esac
         self.assertEqual(code, 0)
         txt = self.calls_text()
         self.assertIn("systemd-run --unit=lab-switch", txt)
-        self.assertIn("switch --flake path:%s/flake#lab-win-lateral" % self.t, txt)
+        self.assertIn("switch --flake path:%s/flake#lab-blue1-win-lateral" % self.t, txt)
         for bad in ["../x", "nope", "win-lateral;id", "", "WIN", "baseline"]:
             self.assertEqual(self.call("switch", bad)[0], 1, bad)
 

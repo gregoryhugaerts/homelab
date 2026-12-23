@@ -30,7 +30,7 @@ Start, stop, restart and switch labs from a browser instead of ssh. Admin only, 
 - =tools/lab_ctl.py=: stdlib HTTP server, one HTML page, small polling JS.
 - =tools/lab_ctl_root.py=: root helper (sudo, no password, only for =labctl=). Besides the read-only =status= and =log=:
   - =unit <start|stop|restart> <unit>=: unit must be in the allowlist.
-  - =switch <scenario>=: scenario must be a directory under =/persist/homelab/scenarios=; refuses if =lab-switch= already runs; starts =systemd-run --unit=lab-switch nixos-rebuild switch --flake path:/persist/homelab#lab-<scenario>=. Transient unit, so the rebuild survives =lab-ctl= restarting.
+  - =switch <scenario>=: scenario must be a directory under =/persist/homelab/scenarios=; refuses if =lab-switch= already runs; starts =systemd-run --unit=lab-switch nixos-rebuild switch --flake path:/persist/homelab#lab-blue1-<scenario>=. Transient unit, so the rebuild survives =lab-ctl= restarting.
   - =wipe <scenario>=: empties =/persist/lab/state/<scenario>=; for the current scenario it stops the units first and starts them again afterwards.
 ** Network
 Listens on 0.0.0.0:8080; the firewall opens the port only on =tailscale0= (and loopback for an ssh tunnel). Not on the LAN, not on =br-lab=, so containers and guests cannot reach it.

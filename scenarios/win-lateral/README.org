@@ -14,7 +14,7 @@ A small Windows domain (corp.lab) works through a normal day, then an intruder m
 These addresses exist only in the logs. The only container is the SIEM (10.77.0.40).
 
 * Run it
-1. Switch the host: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-win-lateral=
+1. Switch the host: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-blue1-win-lateral=
 2. The history (8 hours) appears within a minute. The live phase then runs for 50 minutes: the intrusion starts about 5 minutes in. Events keep arriving, so refresh the search.
 3. Web interface: =http://10.77.0.40:5000= (Tailscale route), or the guest tunnel. Log in with an account from =lab-siem-user=.
 4. Change the pace in =default.nix=: =mode= (=hybrid=, =bulk=, =live=) and =speed=. A different =seed= gives different noise.

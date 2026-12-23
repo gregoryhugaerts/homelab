@@ -9,7 +9,7 @@
     ../../modules/guest.nix
   ];
 
-  networking.hostName = "lab";
+  networking.hostName = "lab-blue1";
   networking.useDHCP = lib.mkDefault true;
 
   # UEFI boot. On a BIOS-only machine, replace with GRUB (see INSTALL.org).

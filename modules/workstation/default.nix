@@ -1,0 +1,91 @@
+{ lib, pkgs, ... }:
+{
+  # Shared by every workstation, whatever its role: desktop, shell, editor and
+  # network. No hardware, no role-specific tools and no secrets.
+  # Personal settings (Emacs, git) are kept outside this repo; this module only
+  # installs the programs.
+  nix.settings.experimental-features = [ "nix-command" "flakes" ];
+  nix.settings.auto-optimise-store = true;
+
+  time.timeZone = "Europe/Brussels";
+  i18n.defaultLocale = "en_US.UTF-8";
+
+  # Belgian keyboard on the console, the login screen and the desktop.
+  console.useXkbConfig = true;
+  services.xserver = {
+    enable = true;
+    xkb.layout = "be";
+    # Xfce: light enough for 8 GB, floating windows. Defaults are in ./xfce and only
+    # apply until a setting is changed in the desktop itself.
+    desktopManager.xfce.enable = true;
+    displayManager.lightdm.enable = true;
+  };
+  environment.etc."xdg/xfce4/xfconf/xfce-perchannel-xml".source = ./xfce;
+
+  services.pipewire = {
+    enable = true;
+    pulse.enable = true;
+    alsa.enable = true;
+  };
+  security.rtkit.enable = true;
+  networking.networkmanager.enable = true;
+
+  # Outbound only: no sshd and no open ports. Tailscale is installed but not joined;
+  # joining is a manual `sudo tailscale up --accept-routes`.
+  networking.firewall.enable = true;
+  services.tailscale = {
+    enable = true;
+    useRoutingFeatures = "client";
+  };
+
+  users.users.gregory = {
+    isNormalUser = true;
+    uid = 1000;
+    extraGroups = [ "wheel" "networkmanager" ];
+    shell = pkgs.zsh;
+    # No password here: this repo is public. The hardware file decides how the
+    # first login works.
+  };
+
+  programs.zsh = {
+    enable = true;
+    autosuggestions.enable = true;
+    syntaxHighlighting.enable = true;
+    interactiveShellInit = ''
+      zsh-newuser-install() { :; } # no first-run questions
+      eval "$(${lib.getExe pkgs.atuin} init zsh)"
+    '';
+  };
+  programs.starship.enable = true;
+  programs.direnv.enable = true; # includes nix-direnv
+  programs.firefox.enable = true;
+  programs.git.enable = true;
+  # Runs prebuilt binaries that npm and uv download (portfolio site, Python tools).
+  programs.nix-ld.enable = true;
+
+  fonts.packages = [ pkgs.jetbrains-mono pkgs.hack-font ];
+
+  environment.systemPackages = with pkgs; [
+    # vterm has a native module, so it comes from nixpkgs. The other Emacs packages
+    # are installed by init.el.
+    (emacs-gtk.pkgs.withPackages (e: [ e.vterm ]))
+    greybird # dark GTK and window theme used in ./xfce
+    elementary-xfce-icon-theme
+    xfce4-whiskermenu-plugin
+    atuin
+    curl
+    dig
+    fd
+    file
+    gh
+    htop
+    jq
+    neovim
+    nodejs
+    python3
+    ripgrep
+    tmux
+    unzip
+    uv
+  ];
+}

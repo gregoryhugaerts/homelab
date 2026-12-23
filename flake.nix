@@ -49,6 +49,26 @@
             { lab.scenario = scenario; }
           ];
         };
+
+      # Workstations have no scenarios. Each file in workstations/<name>/hardware is
+      # something the workstation runs on; the system is named "<name>-<hardware>".
+      mkWorkstation = { name, hardware }:
+        nixpkgs.lib.nixosSystem {
+          specialArgs = { inherit self; };
+          modules = [
+            ./workstations/${name}
+            ./workstations/${name}/hardware/${hardware}.nix
+          ];
+        };
+      workstations = lib.listToAttrs (lib.concatMap
+        (name: map
+          (file:
+            let hardware = lib.removeSuffix ".nix" file; in {
+              name = "${name}-${hardware}";
+              value = mkWorkstation { inherit name hardware; };
+            })
+          (builtins.attrNames (builtins.readDir ./workstations/${name}/hardware)))
+        (dirNames ./workstations));
     in
     {
       nixosConfigurations = lib.listToAttrs (lib.concatMap
@@ -58,7 +78,7 @@
             value = mkLab { inherit host scenario; };
           })
           scenarios)
-        hosts) // {
+        hosts) // workstations // {
         # Headless installer ISO: sshd on, your key baked in. Build: nix build .#installer-iso
         installer = nixpkgs.lib.nixosSystem {
           inherit system;
@@ -71,5 +91,31 @@
 
       packages.${system}.installer-iso =
         self.nixosConfigurations.installer.config.system.build.isoImage;
+
+      # CTF and TryHackMe tools on demand, nothing installed: nix develop .#ctf -c zsh
+      devShells.${system}.ctf =
+        let
+          pkgs = import nixpkgs {
+            inherit system;
+            config.allowUnfreePredicate = pkg:
+              lib.elem (lib.getName pkg) [ "burpsuite" "wpscan" ];
+          };
+        in
+        pkgs.mkShellNoCC {
+          name = "ctf";
+          # One merged directory instead of a package list: mkShell would otherwise put
+          # the libraries of every Python tool on PYTHONPATH, which breaks some of them.
+          packages = [
+            (pkgs.buildEnv {
+              name = "ctf-tools";
+              paths = import ./pkgs/ctf-tools.nix pkgs;
+              pathsToLink = [ "/bin" "/share" ];
+              ignoreCollisions = true;
+            })
+          ];
+          SECLISTS = "${pkgs.seclists}/share/wordlists/seclists";
+          ROCKYOU = "${pkgs.rockyou}/share/wordlists/rockyou.txt";
+          OCL_ICD_VENDORS = "${pkgs.pocl}/etc/OpenCL/vendors"; # hashcat on the CPU
+        };
     };
 }

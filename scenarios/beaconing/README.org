@@ -28,7 +28,7 @@ Notes on how it behaves like a real network:
 - Time starts 8 hours back. The history is loaded at once; the rest plays out in real time for 50 minutes.
 
 * Run it
-1. Switch the host: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-beaconing=
+1. Switch the host: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-blue1-beaconing=
 2. Web interface: =http://10.77.0.40:5000= (Tailscale route) or the guest tunnel, with a SIEM account from =lab-siem-user=.
 3. Reference detector, admin only: =lab-beacon-detect= (timing analysis on the proxy log). Try writing your own first.
 4. Settings in =default.nix=: =mode= (=hybrid=, =bulk=, =live=), =speed=, =seed= (a different seed gives different noise).
