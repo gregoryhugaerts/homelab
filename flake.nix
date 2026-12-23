@@ -24,14 +24,16 @@
       system = "x86_64-linux";
 
       # Every directory under hosts/ is a machine, every one under scenarios/ a scenario.
+      # Machines named lab-* run scenarios; the others (ops-*) are workstations.
       dirNames = path:
         builtins.attrNames
           (lib.filterAttrs (_: type: type == "directory") (builtins.readDir path));
 
-      hosts = dirNames ./hosts;
+      labHosts = lib.filter (lib.hasPrefix "lab-") (dirNames ./hosts);
+      workstationHosts = lib.subtractLists labHosts (dirNames ./hosts);
       scenarios = dirNames ./scenarios;
 
-      # One NixOS system per (host, scenario) pair, named "<host>-<scenario>".
+      # One NixOS system per (lab host, scenario) pair, named "<host>-<scenario>".
       # Platform and host config are shared; only ./scenarios/<scenario> changes.
       mkLab = { host, scenario }:
         nixpkgs.lib.nixosSystem {
@@ -50,14 +52,14 @@
           ];
         };
 
-      # Workstations have no scenarios. Each file in workstations/<name>/hardware is
+      # Workstations have no scenarios. Each file in hosts/<name>/hardware is
       # something the workstation runs on; the system is named "<name>-<hardware>".
       mkWorkstation = { name, hardware }:
         nixpkgs.lib.nixosSystem {
           specialArgs = { inherit self; };
           modules = [
-            ./workstations/${name}
-            ./workstations/${name}/hardware/${hardware}.nix
+            ./hosts/${name}
+            ./hosts/${name}/hardware/${hardware}.nix
           ];
         };
       workstations = lib.listToAttrs (lib.concatMap
@@ -67,8 +69,8 @@
               name = "${name}-${hardware}";
               value = mkWorkstation { inherit name hardware; };
             })
-          (builtins.attrNames (builtins.readDir ./workstations/${name}/hardware)))
-        (dirNames ./workstations));
+          (builtins.attrNames (builtins.readDir ./hosts/${name}/hardware)))
+        workstationHosts);
     in
     {
       nixosConfigurations = lib.listToAttrs (lib.concatMap
@@ -78,7 +80,7 @@
             value = mkLab { inherit host scenario; };
           })
           scenarios)
-        hosts) // workstations // {
+        labHosts) // workstations // {
         # Headless installer ISO: sshd on, your key baked in. Build: nix build .#installer-iso
         installer = nixpkgs.lib.nixosSystem {
           inherit system;

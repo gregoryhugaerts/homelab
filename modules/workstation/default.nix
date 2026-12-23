@@ -52,10 +52,11 @@
     autosuggestions.enable = true;
     syntaxHighlighting.enable = true;
     interactiveShellInit = ''
-      zsh-newuser-install() { :; } # no first-run questions
       eval "$(${lib.getExe pkgs.atuin} init zsh)"
     '';
   };
+  # An empty .zshrc, only if there is none: without it zsh starts with a questionnaire.
+  systemd.user.tmpfiles.users.gregory.rules = [ "f %h/.zshrc 0644 - - -" ];
   programs.starship.enable = true;
   programs.direnv.enable = true; # includes nix-direnv
   programs.firefox.enable = true;

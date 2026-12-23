@@ -7,10 +7,10 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 name=${1:-}
-if [ -z "$name" ] || [ ! -e "$repo/workstations/$name/hardware/vm.nix" ]; then
+if [ -z "$name" ] || [ ! -e "$repo/hosts/$name/hardware/vm.nix" ]; then
   echo "usage: run-vm.sh <name> [QEMU arguments]" >&2
   echo "VMs:" >&2
-  (cd "$repo/workstations" && ls -d ./*/hardware/vm.nix | cut -d/ -f2) >&2
+  (cd "$repo/hosts" && ls -d ./*/hardware/vm.nix | cut -d/ -f2) >&2
   exit 1
 fi
 shift

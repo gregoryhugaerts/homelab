@@ -12,7 +12,7 @@ A security lab on NixOS: a host that boots from a clean root every time, switcha
 - *Guest portal:* one page with a spoiler-free brief and the SIEM as tabs (=modules/platform/brief.nix=, port 8081, with the SIEM proxied on 5000). Guests need only Tailscale and a browser.
 - *Remote access:* Tailscale subnet route for the lab network, WireGuard for an attack laptop, unprivileged guest accounts for colleagues who may only use running labs.
 
-- *Analyst workstation:* =ops-blue1= is a NixOS desktop with detection and lab administration tools, run as a VM. It is built from a shared base plus roles (=modules/workstation/=, =modules/roles/=).
+- *Analyst workstation:* =ops-blue1= is a NixOS desktop with detection and lab administration tools. It runs as a VM, or on a laptop with an encrypted disk and a root that starts empty at every boot. It is built from a shared base plus roles (=modules/workstation/=, =modules/roles/=).
 - *CTF shell:* =nix develop .#ctf= gives a shell with CTF and TryHackMe tools, without installing them (=pkgs/ctf-tools.nix=).
 - *Tested backups:* =tools/lab-backup.sh= makes an encrypted restic backup of the laptop and the lab host, then does a test restore.
 
@@ -27,12 +27,13 @@ Each generated scenario has a README with the exercise, a =brief.org= for guests
 * Layout
 #+begin_example
 flake.nix              one NixOS system per (host, scenario) and per workstation, plus the CTF shell
-hosts/lab-blue1/       the machine: disk layout, hardware, users
+hosts/lab-<name>/      a lab host: disk layout, hardware, users
+hosts/ops-<name>/      a workstation: roles, one hardware file per target; hosts/run-vm.sh starts the VM
 modules/               impermanence, guest accounts, secrets
 modules/platform/      lab network, SIEM container, replay, shipper, admin page, guest portal, Tailscale, attacker access
-modules/workstation/   shared workstation desktop, shell and network
+modules/hardware/      drivers and power settings per laptop model
+modules/workstation/   shared workstation desktop, disk encryption, USB installer
 modules/roles/         tools per workstation role (blue, ctf)
-workstations/<name>/   one workstation each: roles, hardware files; run-vm.sh starts a VM
 scenarios/<name>/      one lab each (default.nix, plus gen.py and brief.org for generated ones)
 tools/                 log replay, log shipper, SIEM client, beacon detector, admin page, brief renderer, backup, tests
 notes/                 design notes
@@ -44,4 +45,4 @@ INSTALL.org            installation (USB or headless) and operations
 Read =INSTALL.org=. Before building, set your own values: =keys.nix= (SSH public key), =hosts/lab-blue1/disko.nix= (target disk, which is erased), and optionally =guests.nix=. Secrets (SIEM key and logins, guest password hashes, Tailscale key) are never in this repository.
 
 * Status
-Installed and running on a small x86 machine (8 GB RAM, NVMe). =ops-blue1= runs as a VM; a laptop install is not written yet. Not yet exercised: the WireGuard attacker route and sops-nix secrets. The generated scenarios are synthetic: no real malware, only logs.
+Installed and running on a small x86 machine (8 GB RAM, NVMe). =ops-blue1= runs as a VM; its laptop version is tested on a virtual disk, not on the real laptop yet. Not yet exercised: the WireGuard attacker route and sops-nix secrets. The generated scenarios are synthetic: no real malware, only logs.
