@@ -8,6 +8,10 @@
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   nix.settings.auto-optimise-store = true;
+  # Packages that cache.nixos.org lacks, mainly EWM. GitHub builds them after a push to the
+  # public repo (.github/workflows/laptop.yml), so they don't have to be compiled here.
+  nix.settings.substituters = [ "https://gregory-homelab.cachix.org" ];
+  nix.settings.trusted-public-keys = [ "gregory-homelab.cachix.org-1:B6oZZZNeEUs8/nTHQ0OlY+G7KJ/SEoDUTf3M4UmrVug=" ];
 
   time.timeZone = "Europe/Brussels";
   i18n.defaultLocale = "en_US.UTF-8";

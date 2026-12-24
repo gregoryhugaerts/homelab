@@ -1,0 +1,60 @@
+# Builds the laptop (ops-blue1-laptop) after every push and puts the packages that the public
+# NixOS cache lacks in https://gregory-homelab.cachix.org, so the laptop can download them.
+name: laptop
+
+# No pull_request trigger: code from a fork never runs here, so it can't reach the token.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push replaces a build that is still running.
+concurrency:
+  group: laptop
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # Actions are pinned to a commit, because a tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: |
+            extra-substituters = https://gregory-homelab.cachix.org
+            extra-trusted-public-keys = gregory-homelab.cachix.org-1:B6oZZZNeEUs8/nTHQ0OlY+G7KJ/SEoDUTf3M4UmrVug=
+
+      - name: Build the packages for the cache
+        run: nix build --print-build-logs --out-link cache .#laptop-cache
+
+      # The cache is public, and these may not be redistributed.
+      - name: Check that nothing unfree is in there
+        run: |
+          nix path-info --recursive ./cache > paths
+          if grep -E 'claude|volatility' paths; then
+            echo "::error::Unfree package in laptop-cache"
+            exit 1
+          fi
+
+      # The only step that sees the token. It uploads what cache.nixos.org doesn't have.
+      - name: Upload to Cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: nix run --inputs-from . nixpkgs#cachix -- push gregory-homelab ./cache
+
+      # After the upload, so that a problem here doesn't hold back the cache.
+      - name: Make room for the whole system
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build the whole laptop system
+        run: nix build --print-build-logs --no-link .#nixosConfigurations.ops-blue1-laptop.config.system.build.toplevel

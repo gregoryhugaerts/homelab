@@ -96,8 +96,20 @@
         };
       };
 
-      packages.${system}.installer-iso =
-        self.nixosConfigurations.installer.config.system.build.isoImage;
+      packages.${system} = {
+        installer-iso = self.nixosConfigurations.installer.config.system.build.isoImage;
+
+        # What GitHub uploads to the public Cachix cache (.github/workflows/laptop.yml): both
+        # Emacs builds, with EWM and the terminals, exactly as the laptop uses them. A fixed
+        # list, so nothing unfree ends up there. claude-agent-acp doesn't qualify: it contains
+        # Claude Code.
+        laptop-cache =
+          let laptop = self.nixosConfigurations.ops-blue1-laptop; in
+          laptop.pkgs.linkFarmFromDrvs "laptop-cache"
+            ([ laptop.config.programs.ewm.emacsPackage ]
+              ++ lib.filter (p: lib.hasPrefix "emacs-gtk3-with-packages" (lib.getName p))
+                laptop.config.environment.systemPackages);
+      };
 
       # The room command against a real OpenVPN server, in two small VMs: nix build .#checks.x86_64-linux.room
       checks.${system}.room =

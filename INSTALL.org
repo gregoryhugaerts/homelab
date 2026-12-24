@@ -322,6 +322,11 @@ A workstation has its own SSH key, made on the machine itself (=ssh-keygen -t ed
 - Something lost by a reboot? =sudo old-root= mounts the previous =/= read-only at =/run/old-root=, until the next reboot.
 - Accounts come from the flake, so =passwd= does not last. Use =sudo change-password=.
 - Closing the lid suspends, and waking asks for the password. With an external monitor connected the lid is ignored. Xfce's own default only locks the screen; =modules/workstation/xfce/xfce4-power-manager.xml= changes that. The files in that directory are defaults: a setting changed in the desktop wins.
+*** Packages built by GitHub
+After every push to the public repo, =.github/workflows/laptop.yml= builds the laptop system and uploads both Emacs builds (EWM and the terminals) to the public cache =gregory-homelab.cachix.org=. The laptop downloads them from there instead of compiling them.
+- This only helps for what has been pushed. After updating EWM, its patch or nixpkgs: push, wait until the run has passed, then switch.
+- The list is =laptop-cache= in =flake.nix=. Add only packages that may be redistributed: the cache is public.
+- The upload token is the repository secret =CACHIX_AUTH_TOKEN=. Whoever has it can offer software to the laptop, so revoke it at Cachix if it leaks.
 *** Make the stick (8 GB or larger, everything on it is erased)
 Do not use the backup drive.
 #+begin_src sh
