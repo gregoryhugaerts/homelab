@@ -231,6 +231,13 @@ in
       serviceConfig.ExecStart = "${pkgs.polkit_gnome}/libexec/polkit-gnome-authentication-agent-1";
     };
 
+    # Mount USB drives when they are plugged in, with a notification. In other desktops the
+    # file manager does this. It also asks for the passphrase of encrypted drives.
+    systemd.user.services.ewm-automount = sessionService {
+      description = "Automatic mounting of USB drives for the EWM session";
+      serviceConfig.ExecStart = "${pkgs.udiskie}/bin/udiskie --automount --notify --no-tray --no-file-manager";
+    };
+
     # The bar itself. It reads levels from a named pipe that ewm-osd writes to.
     systemd.user.services.ewm-osd = sessionService {
       description = "Volume and brightness bar for the EWM session";
@@ -253,6 +260,7 @@ in
       wl-clipboard
       grim # screenshots, with slurp to select a region
       slurp
+      udiskie # udiskie-umount, before unplugging a drive
       # No tray for the network applet, so an entry in the launcher (Super+D).
       (makeDesktopItem {
         name = "nmtui";

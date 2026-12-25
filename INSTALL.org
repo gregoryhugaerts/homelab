@@ -313,6 +313,7 @@ room                                        # shows room, target and VPN
 - Window setups: =Super+P=, then =L= for the lab (SIEM, lab note, terminal) or =R= for the current CTF room (its page, its note, shell with the CTF tools). Each has its own workspace; choosing it again goes back to it. The room page comes from the =URL= property in the note. The code is part of my Emacs settings, not in this repo.
 - Two terminals to compare: =M-x vterm= and =M-x ghostel= (=C-x m= picks one or makes a new one).
 - The volume and brightness keys show a bar at the bottom: grey for volume, blue for the microphone, red for muted, yellow for brightness.
+- USB drives are mounted under =/run/media/$USER/= when they are plugged in, with a notification. Before unplugging: =udiskie-umount -a= unmounts all of them, or give one path.
 - File dialogs in Firefox come from the GTK portal. EWM's own setting needs GNOME's file manager.
 - =ewm-keyboard-lights.patch= makes EWM switch the Num Lock and Caps Lock lights. If an EWM update fails to build on it, check whether EWM does this itself by now and drop the patch.
 - After a new major version of Emacs, run =M-x package-recompile-all= once. Packages compiled for the old version can fail at random.
@@ -399,6 +400,11 @@ tools/lab-backup.sh                  # this laptop
 tools/lab-backup.sh admin@<lab-ip>   # the same, plus /persist from the lab host
 #+end_src
 The passphrase is asked for at the start and never written to disk. =LAB_BACKUP_REPO= sets another location; NixOS mounts USB drives under =/run/media/$USER/= instead of the default =/media/$USER/=. After an install, restore the files with =restic -r <repo> restore --tag laptop latest:$HOME --target $HOME=.
+
+On a workstation, =lab-backup= does the whole round: it mounts the drive, runs this script for the laptop and =lab-blue1=, and unmounts the drive. Unplug only when the last line says so. =lab-backup laptop= leaves out the lab host.
+- The drive's label has to be your user name, or set =LAB_BACKUP_LABEL=. The backup has to exist already, in =homelab-backup= on the drive: make it with the script above.
+- Do not change the files in =sources= meanwhile: the test restore is compared with them.
+- My Emacs settings, not in this repo, run it with =C-c b=.
 
 * 17. Firewall and Suricata sensor (net-fw1)
 =net-fw1= is a Raspberry Pi 4 (8 GB) between the home network and the lab. It is a router, a firewall and a Suricata sensor.

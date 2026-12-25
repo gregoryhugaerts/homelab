@@ -25,6 +25,13 @@
     nixos-anywhere
     nixos-rebuild-ng
     restic
+    # Mounts the backup drive, runs tools/lab-backup.sh and unmounts. Not in tools/: that
+    # folder goes into every lab. ssh and diff come from the system, with its ssh settings.
+    (writeShellApplication {
+      name = "lab-backup";
+      runtimeInputs = [ coreutils rsync udisks util-linux ];
+      text = builtins.readFile ../../pkgs/lab-backup.sh;
+    })
     rsync
     sops
     ssh-to-age
