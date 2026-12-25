@@ -5,5 +5,7 @@ writeShellApplication {
   name = "room";
   # sudo is not here: it only works as the system's own setuid copy.
   runtimeInputs = [ coreutils gnugrep grim iproute2 jq maim openvpn python3 slurp xdg-utils ];
-  text = builtins.readFile ./room.sh;
+  text = ''
+    template=${./room-flake.nix}
+  '' + builtins.readFile ./room.sh;
 }

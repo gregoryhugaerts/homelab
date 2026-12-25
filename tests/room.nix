@@ -52,6 +52,7 @@ in
     # The test network stays with the test; only the VPN is under test here.
     networking.networkmanager.unmanaged = [ "eth0" "eth1" ];
     security.sudo.wheelNeedsPassword = false;
+    nix.settings.experimental-features = [ "nix-command" "flakes" ]; # as on the workstations
     users.users.gregory = { isNormalUser = true; extraGroups = [ "wheel" ]; };
     environment.systemPackages = [
       # The real one needs the flake and 11 GB of tools. This one shows what it was asked.
@@ -119,6 +120,20 @@ in
         client.succeed("systemd-run --uid=gregory --setenv=HOME=/home/gregory -E PATH=$PATH room serve")
         ip = client.succeed("ip -4 -o addr show tun0 | grep -oP 'inet \\K[0-9.]+'").strip()
         server.wait_until_succeeds(f"curl -sf http://{ip}:8000/f | grep hello", timeout=30)
+
+    with subtest("extra tools"):
+        assert "Tools" not in room("status")
+        path = room("tools").strip()
+        assert path == "/home/gregory/rooms/k2/shell/flake.nix", path
+        client.succeed(f"echo '# mine' >> {path}")
+        room("tools")
+        client.succeed(f"grep -q '# mine' {path}")
+        assert path in room("status")
+        # Without internet the shell cannot start, but it must go through the room's flake.
+        out = room("shell id", ok=False)
+        assert "homelab" in out, out
+        room("tools nonsense", ok=False)
+        client.succeed("rm -r /home/gregory/rooms/k2/shell")
 
     with subtest("target outside the VPN"):
         room("target 192.168.1.1")

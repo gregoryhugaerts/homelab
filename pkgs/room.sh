@@ -1,7 +1,8 @@
 # room: state and actions for one CTF room (TryHackMe, Hack The Box).
 #
 # Every action reads the same small state file, so a terminal, the Emacs menu and any
-# other launcher share one target. The tools themselves come from the `ctf` command.
+# other launcher share one target. The tools themselves come from the `ctf` command,
+# or from the room's own shell/flake.nix, which adds tools to it (template: room-flake.nix).
 
 usage() {
   cat <<'USAGE'
@@ -16,6 +17,8 @@ room scan [initial|full]      nmap: common ports with scripts, or all ports
 room listen [PORT[,PORT]]     Penelope on the VPN address (default 4444, open: 4444-4450)
 room serve [DIR]              web server on the VPN address, port 8000 (default DIR/www)
 room shell [COMMAND...]       CTF tools in the room folder, with $IP, $DOMAIN and $LHOST
+room tools                    give this room extra tools: makes DIR/shell/flake.nix to edit
+room tools update             move those tools to the newest versions
 room screenshot               save a part of the screen in DIR/img and print the file name
 room open PAGE                web|thm|htb|siem|brief|admin in the browser
 room url PAGE                 only print the address of that page
@@ -69,6 +72,12 @@ room_dir() {
   printf '%s\n' "$dir"
 }
 
+# The room's own flake as a Nix URL, for folders with spaces too. "path:" also keeps Nix from
+# looking for a git repository around it, which would hide a file that is not added yet.
+flake_url() {
+  jq -rn --arg dir "$1/shell" '"path:" + ($dir | split("/") | map(@uri) | join("/"))'
+}
+
 hosts_line() { printf '%s %s %s' "$(get target)" "$(get hosts)" "$mark"; }
 
 # The interface that traffic to the target uses. Tailscale's routes win over the VPN's, so
@@ -81,9 +90,10 @@ target_dev() {
 }
 
 status_json() {
-  local hosts_ok=false
+  local hosts_ok=false tools=""
   if [ -n "$(get hosts)" ] && grep -qxF "$(hosts_line)" /etc/hosts; then hosts_ok=true; fi
-  jq -n --arg name "$(get name)" --arg dir "$(get dir)" --arg target "$(get target)" \
+  if [ -f "$(get dir)/shell/flake.nix" ]; then tools=$(get dir)/shell/flake.nix; fi
+  jq -n --arg tools "$tools" --arg name "$(get name)" --arg dir "$(get dir)" --arg target "$(get target)" \
     --arg hosts "$(get hosts)" --arg vpn_file "$(get vpn_file)" --arg vpn_ip "$(vpn_ip)" \
     --arg target_dev "$(target_dev)" --arg tun "$tun" --argjson hosts_ok "$hosts_ok" \
     '$ARGS.named | del(.tun) + {on_vpn: (.target_dev == $tun)}'
@@ -94,6 +104,7 @@ status() {
     "Room    \(if .name == "" then "none" else "\(.name)  \(.dir)" end)",
     "Target  \(if .target == "" then "none" else "\(.target)  \(.hosts)" end)" +
       (if .hosts != "" and (.hosts_ok | not) then "  (not in /etc/hosts)" else "" end),
+    (if .tools == "" then empty else "Tools   \(.tools)" end),
     "VPN     \(if .vpn_ip == "" then "down" else "up, you are \(.vpn_ip)" end)",
     (if .vpn_ip != "" and .target != "" and (.on_vpn | not)
      then "Warning: \(.target) is reached through \(.target_dev), not the VPN" else empty end)'
@@ -226,7 +237,31 @@ case "$action" in
     cd "$dir"
     IP=$(get target) DOMAIN=$(get hosts | cut -d' ' -f1) LHOST=$(vpn_ip)
     export IP DOMAIN LHOST
-    exec ctf "$@"
+    [ -f "$dir/shell/flake.nix" ] || exec ctf "$@"
+    [ $# -gt 0 ] || set -- zsh
+    # One profile for all rooms: it keeps the last used tools out of garbage collection,
+    # and `nix-collect-garbage -d` frees those of earlier rooms.
+    profile=${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles/room
+    mkdir -p "$(dirname "$profile")"
+    exec nix develop "$(flake_url "$dir")" --profile "$profile" -c "$@"
+    ;;
+
+  tools)
+    dir=$(room_dir)
+    case "${1:-}" in
+      "")
+        if [ ! -e "$dir/shell/flake.nix" ]; then
+          mkdir -p "$dir/shell"
+          install -m 644 "$template" "$dir/shell/flake.nix"
+        fi
+        echo "$dir/shell/flake.nix"
+        ;;
+      update)
+        [ -f "$dir/shell/flake.nix" ] || die "this room has no extra tools yet: room tools"
+        nix flake update --flake "$(flake_url "$dir")"
+        ;;
+      *) die "room tools [update]" ;;
+    esac
     ;;
 
   screenshot)

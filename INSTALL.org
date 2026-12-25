@@ -298,6 +298,7 @@ room                                        # shows room, target and VPN
 #+end_src
 - The VPN runs as the service =room-vpn= (log: =journalctl -u room-vpn=) and always uses =tun0=, because the firewall opens ports there only. The room cannot change the default route or DNS, and scripts in the =.ovpn= file do not run.
 - =room serve= shares only the =www= folder of the room: other players can reach that address.
+- Extra tools for one room: =room tools= (=e= in the Emacs menu) puts =shell/flake.nix= in the room's folder. Add packages to the list in it; an example for a tool from GitHub is included. =room shell= then has them next to the CTF tools. =flake.lock= pins the versions at the first start; =room tools update= moves them. The file builds on the CTF shell in the public repo, so tools that are only in the local =pkgs/ctf-tools.nix= are missing until the next push. A room whose pinned CTF tools differ from the current ones downloads its own set, up to 11 GB; =nix-collect-garbage -d= frees the sets of earlier rooms.
 - In Emacs, =C-c p= opens the same actions as a menu (part of my Emacs settings, not in this repo). Notes are Denote files in =~/Org/pentest=.
 - Test with a real OpenVPN server in two VMs: =nix build .#checks.x86_64-linux.room=.
 
