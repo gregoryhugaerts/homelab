@@ -62,13 +62,16 @@ in
         };
 
         # Replaces ~/Org/.stignore. Syncthing does not share this list, so every device needs
-        # the first two lines in its own settings.
+        # the three /pentest lines in its own settings. The first match wins: Emacs' own files
+        # come first, so they are skipped in the shell folders too, and "!" must stay above
+        # the folder it makes an exception to.
         ignorePatterns = [
-          "/pentest/assets" # files of CTF rooms: scans, loot and exploits stay on this laptop
-          "/pentest/tools"
           ".#*" # lock and auto-save files of Emacs
           "[#]*[#]"
           "*~" # backups that Emacs leaves next to a note, seen from the desktop
+          "!/pentest/assets/*/shell" # the extra tools of a CTF room, made by `room tools`
+          "/pentest/assets" # its other files: scans, loot and exploits stay on this laptop
+          "/pentest/tools"
         ];
       };
     };

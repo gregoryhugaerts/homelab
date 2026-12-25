@@ -339,7 +339,13 @@ Syncthing keeps =~/Org= the same on the laptop, the phone and the desktop, direc
 - Two devices only sync while both are on and connected to Tailscale.
 - A note that another device changed or deleted: the old version stays in =~/.local/share/notes-versions= for a year. Changes made on the laptop itself are not kept there.
 - The same note changed on two devices before they synced: the newest keeps its name, the other becomes =<name>.sync-conflict-<date>...= next to it. Find them with =find ~/Org -name '*.sync-conflict-*'=, take over what you need and delete them.
-- Not synced: =pentest/assets= (scans, loot, screenshots and other files of CTF rooms), =pentest/tools= and Emacs' own temporary and backup files. Syncthing does not share this list. The laptop's is in =notes-sync.nix= and replaces =~/Org/.stignore=; on every other device, put =/pentest/assets= and =/pentest/tools= in the folder's ignore patterns before it first syncs. Delete existing copies on a device only after the laptop and that device both ignore the folder.
+- Not synced: =pentest/assets= (scans, loot, screenshots and other files of CTF rooms), =pentest/tools= and Emacs' own temporary and backup files. The exception is =pentest/assets/<room>/shell=, the extra tools of a room, so keep loot and passwords out of that folder. Syncthing does not share this list. The laptop's is in =notes-sync.nix= and replaces =~/Org/.stignore=. On every other device, put these lines in the folder's ignore patterns before it first syncs, in this order, because the first match wins:
+  #+begin_example
+  !/pentest/assets/*/shell
+  /pentest/assets
+  /pentest/tools
+  #+end_example
+  A device without the first line does not get the =shell= folders; the rest keeps syncing. Delete existing copies on a device only after the laptop and that device both ignore the folder.
 - The laptop is recognised by the key in =~/.config/syncthing=. It survives a reboot but is not in the backup: after a reinstall, the other devices have to accept the laptop's new ID (=syncthing device-id=).
 - This is not a backup. A deletion reaches every device.
 Add a device:
