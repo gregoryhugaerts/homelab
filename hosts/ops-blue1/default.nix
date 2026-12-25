@@ -9,5 +9,6 @@
   ];
 
   networking.hostName = "ops-blue1";
+  workstation.color = "1f5fa8"; # blue
   system.stateVersion = "27.05";
 }

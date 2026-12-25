@@ -73,9 +73,9 @@
   fonts.packages = [ pkgs.jetbrains-mono pkgs.hack-font ];
 
   environment.systemPackages = with pkgs; [
-    # vterm has a native module, so it comes from nixpkgs. The other Emacs packages
-    # are installed by init.el.
-    (emacs-gtk.pkgs.withPackages (e: [ e.vterm ]))
+    # The terminals vterm and ghostel have a native module, so they come from nixpkgs. The
+    # other Emacs packages are installed by init.el.
+    (emacs-gtk.pkgs.withPackages (e: [ e.vterm e.ghostel e.consult-ghostel ]))
     greybird # dark GTK and window theme used in ./xfce
     elementary-xfce-icon-theme
     xfce4-whiskermenu-plugin

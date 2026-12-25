@@ -29,7 +29,14 @@
     sops
     ssh-to-age
     wireguard-tools
+    nixd # errors and completion for Nix files, used by Emacs (eglot in init.el)
 
     claude-code
+    # Claude inside Emacs: agent-shell is the interface, claude-agent-acp connects it to
+    # Claude Code and its login. Both from nixpkgs, so their versions belong together.
+    # Built for emacs-gtk, but both desktops' Emacs find it: same Emacs version.
+    # Settings and the key are in init.el.
+    emacs-gtk.pkgs.agent-shell
+    claude-agent-acp
   ];
 }

@@ -304,15 +304,34 @@ room                                        # shows room, target and VPN
 =modules/roles/ctf.nix= opens TCP 80, 443, 445, 4444-4450, 8000 and 9001 on =tun0= only, for reverse shells and file transfers. =/etc/hosts= can be changed by hand too; the next rebuild or reboot resets it. Rooms and the lab both use 10.x addresses. Tailscale's routes win, so the lab stays reachable while the VPN is up; =room= warns when a target is not reached through the VPN.
 ** Emacs as window manager (EWM)
 =ewm= is the default desktop: it is selected again after every boot. If Emacs does not start, pick =Xfce Session= with the icon at the top right of the login screen. The USB stick and the VM start Xfce. EWM is a Wayland desktop that runs inside Emacs and uses the normal Emacs settings; windows of other programs are Emacs buffers. What this machine adds is in =modules/workstation/ewm.nix=, with the reason for each setting.
-- =Super+D= starts a program, =C-x b= switches, =C-x 2= and =C-x 3= split, =Super+F= is full screen, =S-Super+Space= makes a window float or not, =Super+L= locks. =C-x C-c= logs out. A full-screen program such as Burp at its first start gets all other keys: press =Super+F= first.
+- =Super+D= lists buffers, recent files and programs together (=a= and a space: programs only), =Super+P= opens the pentest menu (=C-c p=) from any window, =C-x b= switches, =C-x 2= and =C-x 3= split, =Super+F= is full screen, =S-Super+Space= makes a window float or not, =Super+L= locks. =C-x C-c= logs out. A full-screen program such as Burp at its first start gets all other keys: press =Super+F= first.
 - Network: =Network= in the launcher, there is no tray. Clock and battery are in the mode line.
 - If Emacs hangs, other programs, the volume keys and the lock keep working, but switching windows waits for Emacs. If Emacs crashes, every program in the session is lost and the login screen comes back.
 - =Print Screen= takes a picture of the whole screen, =Shift+Print Screen= of an area picked with the mouse (=Esc= cancels). Both save to =~/Pictures= and copy. From a terminal: =grim -g "$(slurp)" file.png=; =import= does not work here.
+- The machine's name in its own color is at the left of the active mode line, and the lock screen has the same color. Set it with =workstation.color= in =hosts/<name>/default.nix=.
+- Window setups: =Super+P=, then =L= for the lab (SIEM, lab note, terminal) or =R= for the current CTF room (its page, its note, shell with the CTF tools). Each has its own workspace; choosing it again goes back to it. The room page comes from the =URL= property in the note. The code is part of my Emacs settings, not in this repo.
+- Two terminals to compare: =M-x vterm= and =M-x ghostel= (=C-x m= picks one or makes a new one).
 - The volume and brightness keys show a bar at the bottom: grey for volume, blue for the microphone, red for muted, yellow for brightness.
 - File dialogs in Firefox come from the GTK portal. EWM's own setting needs GNOME's file manager.
 - =ewm-keyboard-lights.patch= makes EWM switch the Num Lock and Caps Lock lights. If an EWM update fails to build on it, check whether EWM does this itself by now and drop the patch.
 - After a new major version of Emacs, run =M-x package-recompile-all= once. Packages compiled for the old version can fail at random.
 - Tested in a virtual machine, and on the laptop since 2026-12-23: lock, sleep with the lid, network, copying from Firefox, brightness and volume keys. Tested in the virtual machine only: the bar for volume and mute, the Num Lock and Caps Lock lights, the screenshot keys, the file dialog in Firefox.
+** Claude in Emacs
+=C-c A= opens Claude Code in the current project, through agent-shell. The packages are in =modules/roles/blue.nix=, the key and settings are part of my Emacs settings, not in this repo.
+- It uses the login of the =claude= command, so a Claude subscription and no API key. If it asks for a login, run =claude= in a terminal first.
+- Rules for a project go in a =CLAUDE.md= in its folder, which Claude Code reads by itself, in Emacs and in a terminal.
+- It first asks whether to continue an earlier session or start a new one.
+- New sessions start in Auto mode: Claude decides itself which steps need your permission. For a question before every change, pick Manual with =C-c C-m=. =C-<tab>= goes through the modes, =C-c C-v= picks the model, =C-c C-c= interrupts.
+- Transcripts are in =~/.local/state/agent-shell/<project>=, not in the project: a =path:= flake is copied into the Nix store, which every local user can read.
+- agent-shell also works with other agents, such as OpenCode with local models. Install the agent's program next to =claude-agent-acp= and change =agent-shell-preferred-agent-config=.
+** Emacs for blue team work and code
+The programs are in =modules/roles/blue.nix=. The settings are part of my Emacs settings, not in this repo. Emacs downloads the packages itself at its first start.
+- Sigma rules: opening or saving one runs =sigma check=. Problems are underlined and explained when the cursor is on them, =M-g f= lists them all. =sigma= does not say which line is wrong, so the marked place is a guess from the message. The very first check downloads the MITRE ATT&CK list and needs a network; after that a check takes under a second.
+- Nix files: =nixd= shows errors and completes packages and options, for this repo with the options of =ops-blue1-laptop=. Completion knows the state of the flake when nixd started; =M-x eglot-reconnect= reads it again.
+- Edit all hits of a search: =M-RET E= in =consult-ripgrep=, then =C-c C-p= to edit and =C-c C-e= to apply. The files stay unsaved so you can check them; =C-x s= saves.
+- Log files (=*.log=) open in logview, with filters. It recognizes plain =journalctl= output. It does not recognize =journalctl -o short-iso= or Suricata's =fast.log=; =C-c C-c= picks a format by hand.
+- HTTP requests: a heading with the tag =:verb:= in an Org file, for example =get http://127.0.0.1:8000/=. =C-c v C-s= sends it.
+- A project with an =.envrc= gets its own tools inside Emacs, only in its own buffers. Allow it once with =C-c E a=. This repo has none: its only shell is for CTFs and has its own command, =ctf=.
 ** Access to the lab host
 A workstation has its own SSH key, made on the machine itself (=ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_<name>=). Add only the public half to =keys.nix=. It works once the lab host has been rebuilt with that file. To revoke it, remove the line and rebuild the host. A VM needs a key of its own; it reaches the host through the network of the machine it runs on. Tailscale is installed but not joined (=sudo tailscale up --accept-routes=).
 ** The laptop version

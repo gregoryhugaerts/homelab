@@ -1,7 +1,8 @@
 { config, lib, pkgs, self, ... }:
 let
   xkb = config.services.xserver.xkb;
-  lock = "${lib.getExe pkgs.swaylock} -f -c 222222 --indicator-idle-visible";
+  color = config.workstation.color;
+  lock = "${lib.getExe pkgs.swaylock} -f -c ${color} --indicator-idle-visible";
 
   # EWM with a patch to its compositor. EWM's recipe has no option for patches, so it gets
   # a rustPlatform that adds one. Drop this when EWM handles the lights itself.
@@ -118,6 +119,16 @@ let
     (setq-default mode-line-format (eval (car (get 'mode-line-format 'standard-value)) t))
     (setq transient-force-single-column nil)
 
+    ;; The machine's name in its own color, in the mode line of the active window.
+    (defface ewm-workstation-machine
+      '((t :background "#${color}" :foreground "white" :weight bold))
+      "Label with the name of this machine.")
+    (setq-default mode-line-format
+                  (cons '(:eval (when (mode-line-window-selected-p)
+                                  (propertize " ${config.networking.hostName} "
+                                              'face 'ewm-workstation-machine)))
+                        (default-value 'mode-line-format)))
+
     ;; EWM's own volume and brightness commands show nothing on screen.
     (pcase-dolist (`(,command . ,args)
                    '((ewm-volume-raise "volume" "5%+")
@@ -168,79 +179,87 @@ in
   # Emacs does not start.
   imports = [ self.inputs.ewm.nixosModules.default ];
 
-  services.displayManager.defaultSession = "ewm";
-  # NixOS sets the default through a field that LightDM does not read for Wayland sessions.
-  # Without this, LightDM starts the last session used, or Xfce the first time.
-  services.displayManager.generic.preStart = lib.mkIf (config.services.displayManager.defaultSession == "ewm")
-    (lib.mkAfter ''
-      accounts() { ${pkgs.systemd}/bin/busctl call org.freedesktop.Accounts "$@"; }
-      user=$(accounts /org/freedesktop/Accounts org.freedesktop.Accounts FindUserByName s gregory | cut -d'"' -f2)
-      accounts "$user" org.freedesktop.Accounts.User SetXSession s ewm || true
-    '');
-  programs.ewm = {
-    enable = true;
-    package = ewm;
-    emacsPackage = pkgs.emacs-pgtk.pkgs.withPackages (e: [ config.programs.ewm.package e.vterm ]);
-    extraEmacsArgs = "-l ${settings}";
+  options.workstation.color = lib.mkOption {
+    type = lib.types.strMatching "[0-9a-f]{6}";
+    default = "555555";
+    description = "Color that tells this machine from the others: mode line label and lock screen in EWM.";
   };
 
-  # File dialogs in Firefox and other programs. EWM's own list sends them to GNOME, which
-  # passes them on to its file manager, and that is not installed. This replaces the list.
-  xdg.portal.config.ewm = {
-    default = [ "gnome" "gtk" ];
-    "org.freedesktop.impl.portal.FileChooser" = [ "gtk" ];
-    "org.freedesktop.impl.portal.Access" = [ "gtk" ];
-    "org.freedesktop.impl.portal.Notification" = [ "gtk" ];
-    "org.freedesktop.impl.portal.Secret" = [ "gnome-keyring" ];
+  config = {
+    services.displayManager.defaultSession = "ewm";
+    # NixOS sets the default through a field that LightDM does not read for Wayland sessions.
+    # Without this, LightDM starts the last session used, or Xfce the first time.
+    services.displayManager.generic.preStart = lib.mkIf (config.services.displayManager.defaultSession == "ewm")
+      (lib.mkAfter ''
+        accounts() { ${pkgs.systemd}/bin/busctl call org.freedesktop.Accounts "$@"; }
+        user=$(accounts /org/freedesktop/Accounts org.freedesktop.Accounts FindUserByName s gregory | cut -d'"' -f2)
+        accounts "$user" org.freedesktop.Accounts.User SetXSession s ewm || true
+      '');
+    programs.ewm = {
+      enable = true;
+      package = ewm;
+      emacsPackage = pkgs.emacs-pgtk.pkgs.withPackages (e: [ config.programs.ewm.package e.vterm e.ghostel e.consult-ghostel ]);
+      extraEmacsArgs = "-l ${settings}";
+    };
+
+    # File dialogs in Firefox and other programs. EWM's own list sends them to GNOME, which
+    # passes them on to its file manager, and that is not installed. This replaces the list.
+    xdg.portal.config.ewm = {
+      default = [ "gnome" "gtk" ];
+      "org.freedesktop.impl.portal.FileChooser" = [ "gtk" ];
+      "org.freedesktop.impl.portal.Access" = [ "gtk" ];
+      "org.freedesktop.impl.portal.Notification" = [ "gtk" ];
+      "org.freedesktop.impl.portal.Secret" = [ "gnome-keyring" ];
+    };
+
+    # A crash ends the session and shows the login screen. The default restarts Emacs in
+    # place, without a password, even if the screen was locked.
+    systemd.user.services.ewm.serviceConfig.Restart = lib.mkForce "no";
+
+    # Lock on Super+L, after 10 minutes, and before every suspend. EWM suspends when the
+    # lid closes; swayidle holds that up until the screen is covered (-w and swaylock -f).
+    systemd.user.services.ewm-lock = sessionService {
+      description = "Screen lock for the EWM session";
+      path = [ pkgs.bash ];
+      serviceConfig.ExecStart =
+        "${lib.getExe pkgs.swayidle} -w timeout 600 '${lock}' lock '${lock}' before-sleep '${lock}'";
+    };
+
+    # Password prompts for system changes. The usual autostart runs before EWM is up and fails.
+    systemd.user.services.ewm-polkit-agent = sessionService {
+      description = "Password prompts for the EWM session";
+      serviceConfig.ExecStart = "${pkgs.polkit_gnome}/libexec/polkit-gnome-authentication-agent-1";
+    };
+
+    # The bar itself. It reads levels from a named pipe that ewm-osd writes to.
+    systemd.user.services.ewm-osd = sessionService {
+      description = "Volume and brightness bar for the EWM session";
+      path = [ pkgs.coreutils ];
+      script = ''
+        rm -f "$RUNTIME_DIRECTORY/bar"
+        mkfifo "$RUNTIME_DIRECTORY/bar"
+        exec ${lib.getExe pkgs.wob} -c ${osdStyle} 0<>"$RUNTIME_DIRECTORY/bar"
+      '';
+      serviceConfig.RuntimeDirectory = "ewm-osd";
+    };
+
+    # Sound otherwise starts on first use, and the first press of a volume key gets lost.
+    systemd.user.services.wireplumber.wantedBy = [ "ewm.service" ];
+
+    environment.systemPackages = with pkgs; [
+      xwayland-satellite # X11 programs such as Burp and Ghidra
+      brightnessctl # brightness keys
+      swaylock
+      wl-clipboard
+      grim # screenshots, with slurp to select a region
+      slurp
+      # No tray for the network applet, so an entry in the launcher (Super+D).
+      (makeDesktopItem {
+        name = "nmtui";
+        desktopName = "Network";
+        exec = "xfce4-terminal --disable-server -T Network -x nmtui";
+        categories = [ "Network" ];
+      })
+    ];
   };
-
-  # A crash ends the session and shows the login screen. The default restarts Emacs in
-  # place, without a password, even if the screen was locked.
-  systemd.user.services.ewm.serviceConfig.Restart = lib.mkForce "no";
-
-  # Lock on Super+L, after 10 minutes, and before every suspend. EWM suspends when the
-  # lid closes; swayidle holds that up until the screen is covered (-w and swaylock -f).
-  systemd.user.services.ewm-lock = sessionService {
-    description = "Screen lock for the EWM session";
-    path = [ pkgs.bash ];
-    serviceConfig.ExecStart =
-      "${lib.getExe pkgs.swayidle} -w timeout 600 '${lock}' lock '${lock}' before-sleep '${lock}'";
-  };
-
-  # Password prompts for system changes. The usual autostart runs before EWM is up and fails.
-  systemd.user.services.ewm-polkit-agent = sessionService {
-    description = "Password prompts for the EWM session";
-    serviceConfig.ExecStart = "${pkgs.polkit_gnome}/libexec/polkit-gnome-authentication-agent-1";
-  };
-
-  # The bar itself. It reads levels from a named pipe that ewm-osd writes to.
-  systemd.user.services.ewm-osd = sessionService {
-    description = "Volume and brightness bar for the EWM session";
-    path = [ pkgs.coreutils ];
-    script = ''
-      rm -f "$RUNTIME_DIRECTORY/bar"
-      mkfifo "$RUNTIME_DIRECTORY/bar"
-      exec ${lib.getExe pkgs.wob} -c ${osdStyle} 0<>"$RUNTIME_DIRECTORY/bar"
-    '';
-    serviceConfig.RuntimeDirectory = "ewm-osd";
-  };
-
-  # Sound otherwise starts on first use, and the first press of a volume key gets lost.
-  systemd.user.services.wireplumber.wantedBy = [ "ewm.service" ];
-
-  environment.systemPackages = with pkgs; [
-    xwayland-satellite # X11 programs such as Burp and Ghidra
-    brightnessctl # brightness keys
-    swaylock
-    wl-clipboard
-    grim # screenshots, with slurp to select a region
-    slurp
-    # No tray for the network applet, so an entry in the launcher (Super+D).
-    (makeDesktopItem {
-      name = "nmtui";
-      desktopName = "Network";
-      exec = "xfce4-terminal --disable-server -T Network -x nmtui";
-      categories = [ "Network" ];
-    })
-  ];
 }

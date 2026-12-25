@@ -12,8 +12,8 @@ A security lab on NixOS: a host that boots from a clean root every time, switcha
 - *Guest portal:* one page with a spoiler-free brief and the SIEM as tabs (=modules/platform/brief.nix=, port 8081, with the SIEM proxied on 5000). Guests need only Tailscale and a browser.
 - *Remote access:* Tailscale subnet route for the lab network, WireGuard for an attack laptop, unprivileged guest accounts for colleagues who may only use running labs.
 
-- *Analyst workstation:* =ops-blue1= is a NixOS desktop with detection and lab administration tools. It runs as a VM, or on a laptop with an encrypted disk and a root that starts empty at every boot. It is built from a shared base plus roles (=modules/workstation/=, =modules/roles/=).
-- *Emacs as window manager:* the workstation starts [[https://github.com/ezemtsov/ewm][EWM]], a Wayland desktop inside Emacs, with screen lock, volume bar and screenshots added (=modules/workstation/ewm.nix=). Xfce is the fallback.
+- *Analyst workstation:* =ops-blue1= is a NixOS desktop with detection and lab administration tools, and Claude Code inside Emacs. It runs as a VM, or on a laptop with an encrypted disk and a root that starts empty at every boot. It is built from a shared base plus roles (=modules/workstation/=, =modules/roles/=).
+- *Emacs as window manager:* the workstation starts [[https://github.com/ezemtsov/ewm][EWM]], a Wayland desktop inside Emacs, with screen lock, volume bar, screenshots and a colored label per machine added (=modules/workstation/ewm.nix=). Xfce is the fallback.
 - *CTF shell:* =ctf= (or =nix develop .#ctf=) opens a shell with CTF and TryHackMe tools, without installing them (=pkgs/ctf-tools.nix=). =room= keeps the target and the VPN of a room and runs the usual steps (=pkgs/room.sh=); it is tested against a real OpenVPN server in two VMs (=tests/room.nix=).
 - *Tested backups:* =tools/lab-backup.sh= makes an encrypted restic backup of the laptop and the lab host, then does a test restore.
 

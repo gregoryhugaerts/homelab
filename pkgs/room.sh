@@ -18,6 +18,7 @@ room serve [DIR]              web server on the VPN address, port 8000 (default 
 room shell [COMMAND...]       CTF tools in the room folder, with $IP, $DOMAIN and $LHOST
 room screenshot               save a part of the screen in DIR/img and print the file name
 room open PAGE                web|thm|htb|siem|brief|admin in the browser
+room url PAGE                 only print the address of that page
 USAGE
 }
 
@@ -241,7 +242,7 @@ case "$action" in
     echo "$file"
     ;;
 
-  open)
+  open | url)
     case "${1:-}" in
       web) need_target; host=$(get hosts | cut -d' ' -f1); url=http://${host:-$target}/ ;;
       thm) url=https://tryhackme.com/ ;;
@@ -250,9 +251,9 @@ case "$action" in
       siem) url=http://10.77.0.40:5000/ ;;
       brief) url=http://lab:8081/ ;;
       admin) url=http://lab:8080/ ;;
-      *) die "room open web|thm|htb|siem|brief|admin" ;;
+      *) die "room $action web|thm|htb|siem|brief|admin" ;;
     esac
-    exec xdg-open "$url"
+    if [ "$action" = url ]; then echo "$url"; else exec xdg-open "$url"; fi
     ;;
 
   help | -h | --help) usage ;;
