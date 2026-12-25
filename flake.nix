@@ -29,13 +29,14 @@
       system = "x86_64-linux";
 
       # Every directory under hosts/ is a machine, every one under scenarios/ a scenario.
-      # Machines named lab-* run scenarios; the others (ops-*) are workstations.
+      # Machines named lab-* run scenarios. The others don't: workstations (ops-*) and the
+      # firewall (net-*).
       dirNames = path:
         builtins.attrNames
           (lib.filterAttrs (_: type: type == "directory") (builtins.readDir path));
 
       labHosts = lib.filter (lib.hasPrefix "lab-") (dirNames ./hosts);
-      workstationHosts = lib.subtractLists labHosts (dirNames ./hosts);
+      otherHosts = lib.subtractLists labHosts (dirNames ./hosts);
       scenarios = dirNames ./scenarios;
 
       # One NixOS system per (lab host, scenario) pair, named "<host>-<scenario>".
@@ -57,9 +58,9 @@
           ];
         };
 
-      # Workstations have no scenarios. Each file in hosts/<name>/hardware is
-      # something the workstation runs on; the system is named "<name>-<hardware>".
-      mkWorkstation = { name, hardware }:
+      # Each file in hosts/<name>/hardware is something the machine runs on; the system is
+      # named "<name>-<hardware>".
+      mkHost = { name, hardware }:
         nixpkgs.lib.nixosSystem {
           specialArgs = { inherit self; };
           modules = [
@@ -67,15 +68,15 @@
             ./hosts/${name}/hardware/${hardware}.nix
           ];
         };
-      workstations = lib.listToAttrs (lib.concatMap
+      others = lib.listToAttrs (lib.concatMap
         (name: map
           (file:
             let hardware = lib.removeSuffix ".nix" file; in {
               name = "${name}-${hardware}";
-              value = mkWorkstation { inherit name hardware; };
+              value = mkHost { inherit name hardware; };
             })
           (builtins.attrNames (builtins.readDir ./hosts/${name}/hardware)))
-        workstationHosts);
+        otherHosts);
     in
     {
       nixosConfigurations = lib.listToAttrs (lib.concatMap
@@ -85,7 +86,7 @@
             value = mkLab { inherit host scenario; };
           })
           scenarios)
-        labHosts) // workstations // {
+        labHosts) // others // {
         # Headless installer ISO: sshd on, your key baked in. Build: nix build .#installer-iso
         installer = nixpkgs.lib.nixosSystem {
           inherit system;
@@ -112,8 +113,15 @@
       };
 
       # The room command against a real OpenVPN server, in two small VMs: nix build .#checks.x86_64-linux.room
-      checks.${system}.room =
-        nixpkgs.legacyPackages.${system}.testers.runNixOSTest ./tests/room.nix;
+      checks.${system} = {
+        room = nixpkgs.legacyPackages.${system}.testers.runNixOSTest ./tests/room.nix;
+        # The lab firewall between a home network and a lab host with the SIEM, in three VMs.
+        firewall = nixpkgs.legacyPackages.${system}.testers.runNixOSTest (import ./tests/firewall.nix self);
+      };
+
+      # Disk image for the Raspberry Pi. Has to be built on an ARM machine or with emulation.
+      packages.aarch64-linux.net-fw1-image =
+        self.nixosConfigurations.net-fw1-pi4.config.system.build.sdImage;
 
       # CTF and TryHackMe tools on demand, nothing installed: nix develop .#ctf -c zsh
       devShells.${system}.ctf =

@@ -262,7 +262,7 @@ Both listen on all addresses, but the firewall opens their ports on =tailscale0=
 - Tests: =python3 tools/test_lab_ctl.py= and =python3 tools/test_lab_brief.py=.
 
 * 15. Workstation VM (ops-blue1)
-=ops-blue1= is the analyst workstation: Emacs as window manager with Xfce as the second choice, the detection tools, and what is needed to build and administer the lab. The name decides what a machine in =hosts/= is: =lab-*= machines are combined with every scenario, the others are workstations without scenarios.
+=ops-blue1= is the analyst workstation: Emacs as window manager with Xfce as the second choice, the detection tools, and what is needed to build and administer the lab. The name decides what a machine in =hosts/= is: =lab-*= machines are combined with every scenario, =ops-*= machines are workstations without scenarios, and =net-*= is the firewall (section 17).
 - =modules/workstation/=: desktop, shell, editor, network. Shared by every workstation.
 - =modules/roles/<role>.nix=: the tools for one role. Now =blue= (detection and lab administration) and =ctf=. A new role is one file here plus a machine that imports it.
 - =hosts/<name>/default.nix=: host name and roles. =hosts/<name>/hardware/<hardware>.nix=: what it runs on. Each hardware file becomes an output =<name>-<hardware>=: =ops-blue1-vm=, =ops-blue1-laptop= and =ops-blue1-usb=.
@@ -379,7 +379,83 @@ tools/lab-backup.sh admin@<lab-ip>   # the same, plus /persist from the lab host
 #+end_src
 The passphrase is asked for at the start and never written to disk. =LAB_BACKUP_REPO= sets another location; NixOS mounts USB drives under =/run/media/$USER/= instead of the default =/media/$USER/=. After an install, restore the files with =restic -r <repo> restore --tag laptop latest:$HOME --target $HOME=.
 
+* 17. Firewall and Suricata sensor (net-fw1)
+=net-fw1= is a Raspberry Pi 4 (8 GB) between the home network and the lab. It is a router, a firewall and a Suricata sensor.
+#+begin_example
+home network -- [wan0: USB adapter] net-fw1 [lan0: built-in port] -- lab-blue1
+                                    10.78.0.1                        10.78.0.10
+#+end_example
+| From         | To           | Allowed                                           |
+|--------------+--------------+---------------------------------------------------|
+| lab          | internet     | everything, IPv4 only                             |
+| lab          | home network | nothing; attempts are logged                      |
+| lab          | net-fw1      | DHCP, DNS, ping                                   |
+| home network | lab          | Tailscale's port (UDP 41641) on lab-blue1 only    |
+| home network | net-fw1      | SSH with a key, ping                              |
+- =modules/gateway/=: the rules, DHCP and DNS, and Suricata with its logs. =hosts/net-fw1/hardware/pi4.nix=: disk, start-up and network cards. Another machine as firewall needs only another file there.
+- "Home network" means every private address range, so your own range is not in the config. DNS goes to Quad9 and not to the home router, which knows the names of the devices at home.
+- Suricata only watches. If it stops or is too slow, traffic still flows, but unwatched. The rules (ET Open, about 54,000) are downloaded shortly after every start and every day. After a reboot it uses the ones on disk; until they are loaded it sees nothing.
+- It sees what leaves or enters =lab-blue1=, not what containers on that host say to each other, and not what is inside Tailscale's encrypted traffic. The generated scenarios make no network traffic at all.
+- Alerts stay on the Pi, in =/var/log/suricata=. They are kept for 90 days and at most 2 GB; the system log, which holds the blocked attempts, for 90 days and at most 1 GB.
+** Read the alerts
+Over SSH, times in UTC:
+#+begin_src sh
+alerts             # the last 20, or: alerts 100
+alerts -f          # follow today's
+alerts top         # which rules fired most
+alerts blocked     # attempts of the lab to reach the home network
+#+end_src
+A few blocked attempts are normal, because Tailscale tries addresses at home. For anything else, the full records are JSON, one per line:
+#+begin_src sh
+jq -c 'select(.src_ip == "10.78.0.10") | [.timestamp, .dest_ip, .alert.signature]' /var/log/suricata/eve-*.json
+#+end_src
+** Build the image
+#+begin_src sh
+hosts/build-arm.sh net-fw1-image     # prints where the image is
+#+end_src
+This emulates an ARM processor and needs no root. The first time downloads 1.3 GB and takes up to half an hour on the ProBook, and uses some 10 GB in =~/.local/share/homelab-arm/store=. You can delete that afterwards with =chmod -R u+w= and =rm -r=. There are no secrets in the image: the Pi makes its own SSH host key.
+** Install
+1. Update the Pi's own boot loader first, from Raspberry Pi OS (=sudo rpi-eeprom-update -a=), and let it start from USB (=sudo raspi-config=, Advanced Options, Boot Order). Older ones can't start from USB.
+2. Write the image to the SSD. *Everything on that disk is erased.*
+   #+begin_src sh
+   lsblk -o NAME,SIZE,MODEL,TRAN      # find the SSD
+   zstd -dc <image>.img.zst | sudo dd of=/dev/<ssd> bs=4M status=progress conv=fsync
+   #+end_src
+3. Connect the SSD and the USB network adapter to the blue USB 3 ports, the adapter to the home network, and power it on without an SD card. Leave =lab-blue1= where it is.
+4. Find the address of =net-fw1= in the router's list of devices and give it a fixed one. Then:
+   #+begin_src sh
+   ssh admin@<address of net-fw1>
+   ip -br a                                    # wan0 and lan0 must both be there
+   systemctl --failed
+   journalctl -u suricata | grep -i 'engine started'
+   #+end_src
+5. Move the network cable of =lab-blue1= from the home router to the Pi's built-in port. From now on it is reachable over Tailscale only, so check first that =ssh lab-blue1= uses that.
+6. On =lab-blue1=, test it. =alerts= on the Pi must show "HOMELAB sensor test" within seconds:
+   #+begin_src sh
+   curl -A homelab-sensor-test http://example.com
+   ping -c1 -W3 <address of the home router>    # must fail
+   #+end_src
+** Tailscale to the lab host
+It keeps working without changes, but possibly through Tailscale's relay servers, which is slower: =tailscale status= on the laptop then says =relay=. For a direct connection at home, tell the laptop the way to the lab host, for as long as it is connected there:
+#+begin_src sh
+sudo ip route add 10.78.0.10/32 via <address of net-fw1>
+#+end_src
+** Send alerts to the lab's SIEM (off)
+For when a lab machine runs real attacks that guests should investigate. Set =gateway.sendAlerts.enable = true= in =hosts/net-fw1/default.nix= and =lab.sensor.enable = true= in =hosts/lab-blue1/default.nix=, and rebuild both. Only alerts from then on are sent, to the running scenario's SIEM, as the source =net-fw1-suricata=. The Pi gets no SIEM key.
+
+Everyone with a SIEM login then sees them, guests too, including which internet addresses the lab host talks to: mini-siem has no access rules per source.
+** Change something
+#+begin_src sh
+nixos-rebuild test --flake path:.#net-fw1-pi4 --build-host admin@<address> --target-host admin@<address> --sudo
+#+end_src
+The Pi builds it itself. After =test=, a power cycle brings the old config back if you locked yourself out. If it works, repeat with =switch=. Everything outside =/persist= and =/nix= is gone after a reboot.
+** Status
+- Tested in three virtual machines (home network, firewall, lab host with the real mini-siem): every row of the table above, reading alerts, the limits on the logs, a rule update without a restart, and turning the sending to the SIEM on and off. Run it again with =nix build path:.#checks.x86_64-linux.firewall=.
+- The real image was started in an emulated ARM machine, from an emulated USB disk: U-Boot, the empty =/=, the disk growing to full size, the network and the rule download work.
+- Not tested, because it needs the Pi: its own boot loader and USB start, both real network cards and their names, and how much traffic Suricata can watch. Compare =kernel_drops= with =kernel_packets= in =sudo suricatasc -c "iface-stat lan0"= during a large download. Also not tested: Tailscale through the firewall.
+
 * Known open points
 - Isolation levels =nat= and =lan= need =lab.uplink = "<nic>"= in =hosts/lab-blue1/default.nix=. The build fails by design if it is missing.
 - Intra-lab traffic is unfiltered (L2 on the bridge). Segmentation comes with the VLAN/segments phase.
 - Never commit =secrets/*.yaml= unencrypted, the age key, or anything under =/persist=.
+- =net-fw1= blocks private addresses, not the public address of the home connection. If the home router shows its login page there, the lab can reach that page.
