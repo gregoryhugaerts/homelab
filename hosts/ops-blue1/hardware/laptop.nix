@@ -4,6 +4,7 @@
   imports = [
     ../../../modules/hardware/probook-650-g4.nix
     ../../../modules/workstation/encrypted-disk.nix
+    ../../../modules/workstation/notes-sync.nix
   ];
 
   boot.loader.systemd-boot = {

@@ -333,6 +333,20 @@ The programs are in =modules/roles/blue.nix=. The settings are part of my Emacs 
 - Log files (=*.log=) open in logview, with filters. It recognizes plain =journalctl= output. It does not recognize =journalctl -o short-iso= or Suricata's =fast.log=; =C-c C-c= picks a format by hand.
 - HTTP requests: a heading with the tag =:verb:= in an Org file, for example =get http://127.0.0.1:8000/=. =C-c v C-s= sends it.
 - A project with an =.envrc= gets its own tools inside Emacs, only in its own buffers. Allow it once with =C-c E a=. This repo has none: its only shell is for CTFs and has its own command, =ctf=.
+** Notes on several devices
+Syncthing keeps =~/Org= the same on the laptop, the phone and the desktop, directly between them and over Tailscale only. The settings are in =modules/workstation/notes-sync.nix=, for the laptop only, and the other devices in =sync-devices.nix=. The lab host has no part in it, because guests work there.
+- Status page: =http://127.0.0.1:8384=, on the laptop itself. Devices and folders added there disappear at the next start; put them in the repo.
+- Two devices only sync while both are on and connected to Tailscale.
+- A note that another device changed or deleted: the old version stays in =~/.local/share/notes-versions= for a year. Changes made on the laptop itself are not kept there.
+- The same note changed on two devices before they synced: the newest keeps its name, the other becomes =<name>.sync-conflict-<date>...= next to it. Find them with =find ~/Org -name '*.sync-conflict-*'=, take over what you need and delete them.
+- Not synced: =pentest/assets= (scans, loot, screenshots and other files of CTF rooms), =pentest/tools= and Emacs' own temporary and backup files. Syncthing does not share this list. The laptop's is in =notes-sync.nix= and replaces =~/Org/.stignore=; on every other device, put =/pentest/assets= and =/pentest/tools= in the folder's ignore patterns before it first syncs. Delete existing copies on a device only after the laptop and that device both ignore the folder.
+- The laptop is recognised by the key in =~/.config/syncthing=. It survives a reboot but is not in the backup: after a reinstall, the other devices have to accept the laptop's new ID (=syncthing device-id=).
+- This is not a backup. A deletion reaches every device.
+Add a device:
+1. On the device: turn off global discovery, local discovery, relays and NAT traversal, and add the laptop by its ID with the address =tcp://<laptop's Tailscale address>:22000=.
+2. An empty device can go straight to step 3. One that already has notes: compare its copy with =~/Org= first. At the first sync every file that exists on one side only is copied to the other, so notes that were renamed on the laptop come back under their old name.
+3. Put its ID and Tailscale address in =sync-devices.nix=, rebuild, and share the folder on the device with the same folder ID as in =notes-sync.nix=.
+Tested with two copies of Syncthing on one machine: conflicts, old versions and the ignore list work as described. On the real laptop and phone since 2026-12-25: a new file and its deletion reached the phone within a minute. The desktop joined the same day with an empty folder and got everything; nothing on the laptop changed. A note edited on the desktop arrived on the laptop and phone, with the old version kept. Not tested yet: a restart of the laptop, and a note edited on the phone.
 ** Access to the lab host
 A workstation has its own SSH key, made on the machine itself (=ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_<name>=). Add only the public half to =keys.nix=. It works once the lab host has been rebuilt with that file. To revoke it, remove the line and rebuild the host. A VM needs a key of its own; it reaches the host through the network of the machine it runs on. Tailscale is installed but not joined (=sudo tailscale up --accept-routes=).
 ** The laptop version

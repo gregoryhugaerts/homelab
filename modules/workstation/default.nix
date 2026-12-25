@@ -36,7 +36,8 @@
   security.rtkit.enable = true;
   networking.networkmanager.enable = true;
 
-  # Outbound only: no sshd and no open ports. Tailscale is installed but not joined;
+  # Outbound only: no sshd and no open ports, except for the notes on the laptop
+  # (./notes-sync.nix, over Tailscale). Tailscale is installed but not joined;
   # joining is a manual `sudo tailscale up --accept-routes`.
   networking.firewall.enable = true;
   services.tailscale = {

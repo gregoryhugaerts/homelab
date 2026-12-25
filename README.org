@@ -14,6 +14,7 @@ A security lab on NixOS: a host that boots from a clean root every time, switcha
 
 - *Analyst workstation:* =ops-blue1= is a NixOS desktop with detection and lab administration tools, and Claude Code inside Emacs. It runs as a VM, or on a laptop with an encrypted disk and a root that starts empty at every boot. It is built from a shared base plus roles (=modules/workstation/=, =modules/roles/=).
 - *Emacs as window manager:* the workstation starts [[https://github.com/ezemtsov/ewm][EWM]], a Wayland desktop inside Emacs, with screen lock, volume bar, screenshots and a colored label per machine added (=modules/workstation/ewm.nix=). Xfce is the fallback.
+- *Notes on every device:* Syncthing keeps the lab notes the same on the laptop, a phone and a desktop, over Tailscale only: no announcing, no relays, and the port is open on =tailscale0= alone. Replaced versions are kept for a year, and files of CTF rooms stay on the laptop (=modules/workstation/notes-sync.nix=).
 - *Lab firewall (not installed yet):* =net-fw1= puts a Raspberry Pi 4 between the home network and the lab. The lab can reach the internet but not the home network, and Suricata watches the traffic. Alerts stay on the Pi, or go to the lab's SIEM when switched on (=modules/gateway/=). It is tested in three VMs (=tests/firewall.nix=).
 - *CTF shell:* =ctf= (or =nix develop .#ctf=) opens a shell with CTF and TryHackMe tools, without installing them (=pkgs/ctf-tools.nix=). =room= keeps the target and the VPN of a room and runs the usual steps (=pkgs/room.sh=); it is tested against a real OpenVPN server in two VMs (=tests/room.nix=).
 - *Tested backups:* =tools/lab-backup.sh= makes an encrypted restic backup of the laptop and the lab host, then does a test restore.
@@ -36,7 +37,7 @@ modules/               impermanence, guest accounts, secrets
 modules/platform/      lab network, SIEM container, replay, shipper, admin page, guest portal, Tailscale, attacker access
 modules/gateway/       routing, firewall rules and Suricata for the lab firewall
 modules/hardware/      drivers and power settings per laptop model
-modules/workstation/   shared workstation desktop, disk encryption, USB installer
+modules/workstation/   shared workstation desktop, disk encryption, USB installer, notes sync
 modules/roles/         tools per workstation role (blue, ctf)
 scenarios/<name>/      one lab each (default.nix, plus gen.py and brief.org for generated ones)
 tools/                 log replay, log shipper, SIEM client, beacon detector, admin page, brief renderer, backup, tests
@@ -47,7 +48,7 @@ INSTALL.org            installation (USB or headless) and operations
 #+end_example
 
 * Using it
-Read =INSTALL.org=. Before building, set your own values: =keys.nix= (SSH public key), =hosts/lab-blue1/disko.nix= (target disk, which is erased), and optionally =guests.nix=. Secrets (SIEM key and logins, guest password hashes, Tailscale key) are never in this repository.
+Read =INSTALL.org=. Before building, set your own values: =keys.nix= (SSH public key), =hosts/lab-blue1/disko.nix= (target disk, which is erased), and optionally =guests.nix= and =sync-devices.nix= (devices that share your notes). Secrets (SIEM key and logins, guest password hashes, Tailscale key) are never in this repository.
 
 * Status
 Installed and running on a small x86 machine (8 GB RAM, NVMe). =ops-blue1= runs on a real laptop (HP ProBook 650 G4), installed from its own USB installer; it also runs as a VM. The firewall is tested in VMs and in an emulated ARM machine, but does not run on a real Pi yet. Not yet exercised: the WireGuard attacker route and sops-nix secrets. The generated scenarios are synthetic: no real malware, only logs.
