@@ -309,8 +309,10 @@ room                                        # shows room, target and VPN
 - Network: =Network= in the launcher, there is no tray. Clock and battery are in the mode line.
 - If Emacs hangs, other programs, the volume keys and the lock keep working, but switching windows waits for Emacs. If Emacs crashes, every program in the session is lost and the login screen comes back.
 - =Print Screen= takes a picture of the whole screen, =Shift+Print Screen= of an area picked with the mouse (=Esc= cancels). Both save to =~/Pictures= and copy. From a terminal: =grim -g "$(slurp)" file.png=; =import= does not work here.
+- Mode line: name and position on the left (a red dot means unsaved, =RO= read-only); on the right the number of errors, warnings and notes from the checker, the git branch, the mode, and in the active window the clock and battery. A narrow window leaves out the branch and the percentage. Minor modes are not shown: =C-h m= lists them. It is part of my Emacs settings, not in this repo; without it EWM uses Emacs' own.
 - The machine's name in its own color is at the left of the active mode line, and the lock screen has the same color. Set it with =workstation.color= in =hosts/<name>/default.nix=.
-- Window setups: =Super+P=, then =L= for the lab (SIEM, lab note, terminal) or =R= for the current CTF room (its page, its note, shell with the CTF tools). Each has its own workspace; choosing it again goes back to it. The room page comes from the =URL= property in the note. The code is part of my Emacs settings, not in this repo.
+- Switching workspaces: =Super+S= lists them by name with the one used last on top, so =Super+S= and =Return= goes back and forth. =Super= with the number row goes to the first to ninth, without =Shift= on a Belgian keyboard. =Super+Shift+Left/Right= goes to the next one, =Super+Shift+Up= shows them all, =Super+T= makes one and =Super+W= closes it.
+- Window setups: =Super+P=, then =L= for the lab (SIEM, lab note, terminal), =R= for the current CTF room (its page, its note, shell with the CTF tools) or =C= to code (the project's last file, Claude, terminal). Each has its own workspace, =C= one per project; choosing it again goes back to it. =C= offers the folders in =~/projects= and projects opened before. A new Claude first asks which session to continue; =C-g= skips Claude. The room page comes from the =URL= property in the note. The code is part of my Emacs settings, not in this repo.
 - Two terminals to compare: =M-x vterm= and =M-x ghostel= (=C-x m= picks one or makes a new one).
 - The volume and brightness keys show a bar at the bottom: grey for volume, blue for the microphone, red for muted, yellow for brightness.
 - USB drives are mounted under =/run/media/$USER/= when they are plugged in, with a notification. Before unplugging: =udiskie-umount -a= unmounts all of them, or give one path.
@@ -318,6 +320,20 @@ room                                        # shows room, target and VPN
 - =ewm-keyboard-lights.patch= makes EWM switch the Num Lock and Caps Lock lights. If an EWM update fails to build on it, check whether EWM does this itself by now and drop the patch.
 - After a new major version of Emacs, run =M-x package-recompile-all= once. Packages compiled for the old version can fail at random.
 - Tested in a virtual machine, and on the laptop since 2026-12-23: lock, sleep with the lid, network, copying from Firefox, brightness and volume keys. Tested in the virtual machine only: the bar for volume and mute, the Num Lock and Caps Lock lights, the screenshot keys, the file dialog in Firefox.
+** Firefox
+Firefox gets its extensions and a few settings from =modules/workstation/firefox.nix=, with the reason for each. Existing profiles, logins and other extensions stay. =about:policies= shows what is active.
+- =Firefox= is the everyday browser and has the passwords: Bitwarden, uBlock Origin, and Sputnik to look up an IP address, domain or hash from the right-click menu. Lookups are public: a site such as VirusTotal sees what you send.
+- =Firefox CTF= (=firefox-ctf=) is for rooms: FoxyProxy, Wappalyzer, User-Agent Switcher and the OWASP Penetration Testing Kit (resend requests, JWTs, scans; only scan targets you may test), in its own profile in =~/.local/share/firefox-ctf=. Those extensions read every page, so do not log in to anything personal there and do not add Bitwarden. It is set up in =modules/roles/ctf.nix=. At its first start Wappalyzer asks to send which sites you visit to its maker: choose =Disable=. For Burp, add =127.0.0.1= port =8080= in FoxyProxy once, and import Burp's certificate from =http://burp=.
+- Save a page to the Org inbox: =Ctrl+Shift+L= or the unicorn button (under the extensions icon). With text selected, the text comes along as a quote. A capture window opens in Emacs: add a note, =C-c C-c= saves, =C-c C-k= cancels. The first time, tick =Always allow this extension=. If a /site/ asks to open an org-protocol link, choose =Cancel=. It needs Emacs in the EWM session, or =M-x server-start= in Xfce. The Firefox side is =modules/workstation/org-protocol.nix=, the templates (=L= and =p=) are part of my Emacs settings, not in this repo.
+- The extensions come from addons.mozilla.org at the first start, so that needs a network, and Firefox keeps them up to date. They can be switched off but not removed; remove one in the flake.
+- To add an extension, its ID is =guid= in =https://addons.mozilla.org/api/v5/addons/addon/<name in the page's address>/=.
+** Colors follow the Emacs theme
+Other programs take their colors from the Emacs theme, at login and after every =M-x load-theme=. Emacs writes them (part of my Emacs settings, not in this repo, loaded on =ops-blue1= only); =modules/workstation/theme.nix= installs the themes that read them. For a permanent change, change the theme in =init.el=.
+- At once, also in open windows: GTK programs such as Thunar and Mousepad, Xfce's terminal, DB Browser, and Firefox.
+- After restarting the program: Wireshark, which stays one theme behind while it is open, and GTK 4 programs such as the camera.
+- Firefox only follows with its own theme: =about:addons=, Themes, =System theme=. Do this once in each Firefox. Web pages get light or dark, not the colors.
+- Not included: Burp and Ghidra (their own settings), the volume bar, and the machine label and lock screen, which keep the color of the machine.
+- By hand: =M-x my/app-theme-apply=. The files are in =~/.local/share/themes/emacs-*=, =~/.config/gtk-4.0=, =~/.config/qt5ct= and =~/.config/qt6ct=.
 ** Claude in Emacs
 =C-c A= opens Claude Code in the current project, through agent-shell. The packages are in =modules/roles/blue.nix=, the key and settings are part of my Emacs settings, not in this repo.
 - It uses the login of the =claude= command, so a Claude subscription and no API key. If it asks for a login, run =claude= in a terminal first.
@@ -326,6 +342,11 @@ room                                        # shows room, target and VPN
 - New sessions start in Auto mode: Claude decides itself which steps need your permission. For a question before every change, pick Manual with =C-c C-m=. =C-<tab>= goes through the modes, =C-c C-v= picks the model, =C-c C-c= interrupts.
 - Transcripts are in =~/.local/state/agent-shell/<project>=, not in the project: a =path:= flake is copied into the Nix store, which every local user can read.
 - agent-shell also works with other agents, such as OpenCode with local models. Install the agent's program next to =claude-agent-acp= and change =agent-shell-preferred-agent-config=.
+** Agenda notifications
+An hour and 15 minutes before an agenda item starts, a notification appears. =Open= on it shows the item. The first one disappears by itself, the second stays until you click it.
+- It covers items with a time, scheduled, deadline or a plain date, repeats included. Finished and cancelled items do not count, and neither do overdue ones.
+- Emacs sends them (part of my Emacs settings, not in this repo, on =ops-blue1= only), so it has to run. After a suspend you get the latest one that was missed, unless the item has started.
+- =M-x my/agenda-notify-list= shows what is coming today and tomorrow. The times are in =my/agenda-notify-minutes=.
 ** Emacs for blue team work and code
 The programs are in =modules/roles/blue.nix=. The settings are part of my Emacs settings, not in this repo. Emacs downloads the packages itself at its first start.
 - Sigma rules: opening or saving one runs =sigma check=. Problems are underlined and explained when the cursor is on them, =M-g f= lists them all. =sigma= does not say which line is wrong, so the marked place is a guess from the message. The very first check downloads the MITRE ATT&CK list and needs a network; after that a check takes under a second.

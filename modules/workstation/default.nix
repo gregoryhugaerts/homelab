@@ -4,7 +4,7 @@
   # network. No hardware, no role-specific tools and no secrets.
   # Personal settings (Emacs, git) are kept outside this repo; this module only
   # installs the programs.
-  imports = [ ./ewm.nix ];
+  imports = [ ./ewm.nix ./firefox.nix ./org-protocol.nix ./theme.nix ];
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   nix.settings.auto-optimise-store = true;
@@ -66,7 +66,6 @@
   systemd.user.tmpfiles.users.gregory.rules = [ "f %h/.zshrc 0644 - - -" ];
   programs.starship.enable = true;
   programs.direnv.enable = true; # includes nix-direnv
-  programs.firefox.enable = true;
   programs.git.enable = true;
   # Runs prebuilt binaries that npm and uv download (portfolio site, Python tools).
   programs.nix-ld.enable = true;

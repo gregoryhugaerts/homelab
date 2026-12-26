@@ -116,7 +116,10 @@ let
 
     ;; EWM starts Emacs before there is a window, so init.el takes its settings for a
     ;; text terminal. Undo those two.
-    (setq-default mode-line-format (eval (car (get 'mode-line-format 'standard-value)) t))
+    ;; The personal settings can have their own mode line in `my/mode-line-format'.
+    (setq-default mode-line-format
+                  (or (bound-and-true-p my/mode-line-format)
+                      (eval (car (get 'mode-line-format 'standard-value)) t)))
     (setq transient-force-single-column nil)
 
     ;; The machine's name in its own color, in the mode line of the active window.
