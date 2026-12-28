@@ -36,4 +36,11 @@ in
     };
   };
   environment.etc."firefox/policies/policies.json".enable = lib.mkForce false;
+  # Named here, because without it links go to the first browser in the alphabet: Chrome.
+  xdg.mime.defaultApplications = lib.genAttrs [
+    "text/html"
+    "application/xhtml+xml"
+    "x-scheme-handler/http"
+    "x-scheme-handler/https"
+  ] (_: "firefox.desktop");
 }

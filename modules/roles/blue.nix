@@ -7,7 +7,7 @@
   };
   users.users.gregory.extraGroups = [ "wireshark" ];
 
-  nixpkgs.config.allowUnfreePredicate = pkg: lib.elem (lib.getName pkg) [ "claude-code" "volatility3" ];
+  nixpkgs.config.allowUnfreePredicate = pkg: lib.elem (lib.getName pkg) [ "claude-code" "google-chrome" "volatility3" ];
 
   environment.systemPackages = with pkgs; [
     # Detection and analysis
@@ -45,5 +45,26 @@
     # Settings and the key are in init.el.
     emacs-gtk.pkgs.agent-shell
     claude-agent-acp
+    d2 # diagrams from text, for Claude's /d2 skill
+    google-chrome # only for Claude, see below
   ];
+
+  # Browser that Claude can control. Chrome, because Claude's extension does not exist for
+  # Firefox. Apart from the everyday browser on purpose: Claude can use every login in here,
+  # and a page can try to mislead it.
+  programs.chromium = {
+    enable = true; # installs no browser, only writes the policies for Chrome
+    extraOpts = {
+      # Claude in Chrome. normal_installed: it can be switched off, but not removed.
+      ExtensionSettings."fcoeoabgfenejglbffodgkkbkcdhcgfn" = {
+        installation_mode = "normal_installed";
+        update_url = "https://clients2.google.com/service/update2/crx";
+        toolbar_pin = "force_pinned";
+      };
+      DefaultBrowserSettingEnabled = false; # Firefox stays the default, do not ask
+      PasswordManagerEnabled = false; # Bitwarden in Firefox has the passwords
+      BrowserSignin = 0; # no Google account, so nothing is synced
+      MetricsReportingEnabled = false;
+    };
+  };
 }

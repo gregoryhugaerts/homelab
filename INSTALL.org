@@ -339,9 +339,16 @@ Other programs take their colors from the Emacs theme, at login and after every 
 - It uses the login of the =claude= command, so a Claude subscription and no API key. If it asks for a login, run =claude= in a terminal first.
 - Rules for a project go in a =CLAUDE.md= in its folder, which Claude Code reads by itself, in Emacs and in a terminal.
 - It first asks whether to continue an earlier session or start a new one.
+- =C-c G= opens a chat without a project, for quick questions. It runs in a temporary folder that goes to the trash when you close the buffer; the transcript stays, in =temp=.
 - New sessions start in Auto mode: Claude decides itself which steps need your permission. For a question before every change, pick Manual with =C-c C-m=. =C-<tab>= goes through the modes, =C-c C-v= picks the model, =C-c C-c= interrupts.
 - Transcripts are in =~/.local/state/agent-shell/<project>=, not in the project: a =path:= flake is copied into the Nix store, which every local user can read.
 - agent-shell also works with other agents, such as OpenCode with local models. Install the agent's program next to =claude-agent-acp= and change =agent-shell-preferred-agent-config=.
+** Chrome for Claude
+=Google Chrome= is there for Claude Code to control, with the Claude extension already in it (=modules/roles/blue.nix=). Firefox stays the default browser.
+- Once: open Chrome, sign in to the extension with the same Claude account as Claude Code, then run =claude --chrome= in a terminal and check with =/chrome=. Restart Chrome if it does not connect the first time.
+- For sessions started from a project on claude.ai: choose =Enabled by default= in =/chrome=. That holds for every folder on this machine. For =claude remote-control= started by hand, add =--chrome=. Chrome has to be open and the laptop awake.
+- Claude can use every login in this browser, and a web page can contain text meant to mislead it. Log in only to what it needs, and never to mail, the bank or Bitwarden.
+- Check a site's rules first. TryHackMe forbids AI agents that work through the site with your account.
 ** Agenda notifications
 An hour and 15 minutes before an agenda item starts, a notification appears. =Open= on it shows the item. The first one disappears by itself, the second stays until you click it.
 - It covers items with a time, scheduled, deadline or a plain date, repeats included. Finished and cancelled items do not count, and neither do overdue ones.
