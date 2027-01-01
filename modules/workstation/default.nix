@@ -75,7 +75,7 @@
   environment.systemPackages = with pkgs; [
     # The terminals vterm and ghostel have a native module, so they come from nixpkgs. The
     # other Emacs packages are installed by init.el.
-    (emacs-gtk.pkgs.withPackages (e: [ e.vterm e.ghostel e.consult-ghostel ]))
+    (emacs-gtk.pkgs.withPackages (e: [ e.vterm e.ghostel e.consult-ghostel (import ./grammars.nix e) ]))
     greybird # dark GTK and window theme used in ./xfce
     elementary-xfce-icon-theme
     xfce4-whiskermenu-plugin

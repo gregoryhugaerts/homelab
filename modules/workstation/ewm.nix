@@ -201,7 +201,7 @@ in
     programs.ewm = {
       enable = true;
       package = ewm;
-      emacsPackage = pkgs.emacs-pgtk.pkgs.withPackages (e: [ config.programs.ewm.package e.vterm e.ghostel e.consult-ghostel ]);
+      emacsPackage = pkgs.emacs-pgtk.pkgs.withPackages (e: [ config.programs.ewm.package e.vterm e.ghostel e.consult-ghostel (import ./grammars.nix e) ]);
       extraEmacsArgs = "-l ${settings}";
     };
 
