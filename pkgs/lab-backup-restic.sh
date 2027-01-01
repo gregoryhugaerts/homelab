@@ -2,8 +2,8 @@
 # Encrypted backup of the lab to an external drive, plus a test restore.
 # Erases nothing on the drive: it only adds a restic repository in one folder.
 #
-#   tools/lab-backup.sh              back up this laptop, check, test restore
-#   tools/lab-backup.sh admin@<lab>  the same, plus /persist from the lab host
+#   pkgs/lab-backup-restic.sh              back up this laptop, check, test restore
+#   pkgs/lab-backup-restic.sh admin@<lab>  the same, plus /persist from the lab host
 #   LAB_BACKUP_REPO=/path/to/repo    override the repository location
 #
 # The passphrase is asked for once, kept in this process only and never written to disk.

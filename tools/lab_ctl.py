@@ -141,7 +141,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .ok{color:var(--ok)} .bad{color:var(--bad)} .mut{color:var(--muted)}
 pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.6rem;overflow:auto;max-height:18rem;font-size:13px}
 #msg{min-height:1.4rem;margin:.6rem 0} .row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
-</style></style></head><body>
+#lab{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:.7rem .8rem;margin:.8rem 0}
+#lab button{padding:.4rem 1rem} #replay{margin-top:.5rem}
+progress{width:100%;height:.5rem;margin-top:.4rem;accent-color:var(--accent)}
+</style></head><body>
 <h1>Lab control</h1>
 <div id="msg"></div>
 
@@ -156,14 +159,15 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:6px;paddin
 <div id="app" hidden>
   <div class="row"><div>Current scenario: <b id="scenario"></b></div>
     <div style="flex:1"></div><button id="logout">Log out</button></div>
-  <div id="replay" class="mut"></div>
+  <div id="lab">
+    <div class="row"><div id="labstate"></div><div style="flex:1"></div>
+      <button id="labstart">Start lab</button><button id="labstop">Stop lab</button></div>
+    <div id="replay" class="mut"></div>
+    <progress id="bar" max="1" hidden></progress>
+  </div>
 
   <h2>Units</h2>
-  <div class="row">
-    <button data-all="start">Start all</button>
-    <button data-all="stop">Stop all</button>
-    <button data-all="restart">Restart all</button>
-  </div>
+  <div class="row"><button id="restartall">Restart all</button></div>
   <table><thead><tr><th>Unit</th><th>State</th><th></th></tr></thead><tbody id="units"></tbody></table>
 
   <h2>Switch scenario</h2>
@@ -171,9 +175,10 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:6px;paddin
   <p class="mut">Rebuilds the host. This takes a minute or more; the page reconnects by itself.</p>
 
   <h2>Wipe saved state</h2>
-  <div class="row"><select id="wipesel"></select><button id="wipebtn">Wipe...</button></div>
+  <div class="row"><select id="wipesel"></select><button id="wipebtn">Wipe...</button>
+    <label><input type="checkbox" id="leave"> Leave stopped</label></div>
   <p class="mut">Deletes the logs, SIEM data and replay progress of that scenario. Cannot be undone.
-  Wiping the current scenario stops and restarts its units.</p>
+  The current lab starts again from the beginning afterwards, unless you leave it stopped.</p>
 
   <h2>Last switch</h2>
   <div id="switchstate" class="mut"></div>
@@ -203,19 +208,58 @@ async function api(method, path, body){
 function showLogin(){ csrf=null; $("app").hidden=true; $("login").hidden=false; }
 function showApp(){ $("login").hidden=true; $("app").hidden=false; }
 
-function fill(sel, names, current, mark){
+function fill(sel, names, current, stopped){
   const keep = sel.value; sel.textContent = "";
   for (const n of names){
     const o = document.createElement("option"); o.value = n;
-    o.textContent = n + (n === current ? " (current)" : ""); sel.appendChild(o);
+    o.textContent = n + (n === current ? " (current)" : "") + (stopped.includes(n) ? " (stopped)" : ""); sel.appendChild(o);
   }
   if (names.includes(keep)) sel.value = keep;
 }
 
-let units = [];
+function clock(t){ return new Date(t*1000).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", hourCycle:"h23"}); }
+
+function replayText(r){
+  const of = r.sent + (r.total == null ? "" : " of " + r.total) + " events";
+  const min = s => Math.max(0, Math.round(s/60));
+  switch (r.phase){
+    case "new": return "not started";
+    case "starting": return "starting, waiting for the SIEM";
+    case "history": return "loading the history, " + r.sent + " of " + r.history + " events";
+    case "live": return "live, minute " + min(Date.now()/1000 - r.start) + " of " + min(r.liveSeconds) + ", finished around " + clock(r.end);
+    case "late": return "catching up after a pause";
+    case "finished": return "finished, all " + r.total + " events are in the SIEM";
+    case "stopped": return "stopped, " + of + " sent";
+    case "failed": return "failed, it keeps retrying. On the host: journalctl -u lab-replay";
+  }
+  return r.phase;
+}
+
+function renderLab(s){
+  const l = s.lab, r = s.replay, m = $("labstate");
+  m.textContent = l.stopped ? (l.running ? "Stopping, or partly stopped" : "Stopped. Stays off after a reboot.")
+    : l.complete ? "Running" : l.running ? "Partly running" : "Not running. Starts again at the next reboot.";
+  m.className = l.stopped ? "mut" : l.complete ? "ok" : "bad";
+  $("labstart").disabled = busy || s.switch.active || (!l.stopped && l.complete);
+  $("labstop").disabled = busy || s.switch.active || (l.stopped && !l.running);
+  $("replay").textContent = r ? "Replay: " + replayText(r) : "";
+  $("replay").className = r && r.phase === "finished" ? "ok" : r && r.phase === "failed" ? "bad" : "mut";
+  const b = $("bar"); b.hidden = !r || !["history","live"].includes(r.phase);
+  if (!b.hidden) b.value = r.phase === "history" ? r.sent / r.history : (Date.now()/1000 - r.start) / r.liveSeconds;
+}
+
+// "Leave stopped" is only a choice for the current lab, and only while it is not stopped yet.
+function renderLeave(){
+  const c = $("leave"), current = $("wipesel").value === scenario, forced = current && stopped;
+  if (forced) c.checked = true; else if (!current || c.disabled) c.checked = false;
+  c.disabled = !current || stopped;
+}
+
+let units = [], scenario = "", stopped = false;
 function render(s){
+  scenario = s.scenario; stopped = s.lab.stopped;
   $("scenario").textContent = s.scenario;
-  $("replay").textContent = s.replaySent == null ? "" : "Replay: " + s.replaySent + " events sent";
+  renderLab(s);
   units = s.units.map(u => u.unit);
   const tb = $("units"); tb.textContent = "";
   for (const u of s.units){
@@ -225,16 +269,19 @@ function render(s){
     const c = document.createElement("td");
     for (const act of ["start","stop","restart"]){
       const x = document.createElement("button"); x.textContent = act; x.dataset.unit = u.unit; x.dataset.act = act;
+      x.disabled = busy || (stopped && act !== "stop");
       c.appendChild(x); c.appendChild(document.createTextNode(" "));
     }
     tr.append(a,b,c); tb.appendChild(tr);
   }
-  fill($("switchsel"), s.scenarios, s.scenario);
-  fill($("wipesel"), s.states, s.scenario);
+  $("restartall").disabled = busy || stopped;
+  fill($("switchsel"), s.scenarios, s.scenario, s.stoppedLabs);
+  fill($("wipesel"), s.states, s.scenario, s.stoppedLabs);
+  renderLeave();
   const sw = s.switch;
   $("switchstate").textContent = !sw.ran ? "No switch since boot." :
     sw.active ? "Running..." : (sw.result === "success" ? "Finished: success." : "Finished: " + sw.result + " (exit " + sw.exit + ").");
-  $("switchbtn").disabled = $("wipebtn").disabled = sw.active;
+  $("switchbtn").disabled = $("wipebtn").disabled = busy || sw.active;
 }
 
 async function refresh(){
@@ -247,23 +294,34 @@ async function refresh(){
   } catch(e){ if (!$("login").hidden) return; say("Reconnecting...", true); }
 }
 
-async function act(path, body, okmsg){
+async function act(path, body, okmsg, waitmsg){
   busy = true;
-  try { await api("POST", path, body); say(okmsg); await refresh(); }
-  catch(e){ say(e.message, true); }
+  for (const b of $("app").querySelectorAll("button")) if (b.id !== "logout") b.disabled = true;
+  if (waitmsg) say(waitmsg);
+  let ok = true;
+  try { await api("POST", path, body); say(okmsg); }
+  catch(e){ say(e.message, true); ok = false; }
   busy = false;
+  if (csrf) await refresh();
+  return ok;
 }
 
 document.addEventListener("click", ev => {
   const t = ev.target;
   if (t.dataset && t.dataset.unit) act("/api/unit", {action:t.dataset.act, unit:t.dataset.unit}, t.dataset.act + ": " + t.dataset.unit);
-  if (t.dataset && t.dataset.all){
-    (async () => { for (const u of (t.dataset.all === "stop" ? [...units].reverse() : units))
-      await act("/api/unit", {action:t.dataset.all, unit:u}, t.dataset.all + " all"); })();
-  }
 });
+$("restartall").onclick = async () => { for (const u of [...units])
+  if (!await act("/api/unit", {action:"restart", unit:u}, "Restarted " + u + ".", "Restarting " + u + "...")) break; };
+$("labstart").onclick = () => act("/api/lab", {action:"start"}, "Lab started.", "Starting the lab...");
+$("labstop").onclick = () => act("/api/lab", {action:"stop"}, "Lab stopped. Its data is kept.", "Stopping the lab...");
+$("wipesel").onchange = renderLeave;
 $("switchbtn").onclick = () => { const n = $("switchsel").value; if (n && confirm("Switch the host to " + n + "?")) act("/api/switch", {scenario:n}, "Switch to " + n + " started."); };
-$("wipebtn").onclick = () => { const n = $("wipesel").value; if (n && confirm("Delete ALL saved state of " + n + "? This cannot be undone.")) act("/api/wipe", {scenario:n}, "Wiped " + n + "."); };
+$("wipebtn").onclick = () => {
+  const n = $("wipesel").value, current = n === scenario, leave = current && $("leave").checked;
+  const after = !current ? "" : leave ? " The lab stays stopped." : " The lab then starts again from the beginning.";
+  if (n && confirm("Delete ALL saved state of " + n + "? This cannot be undone." + after))
+    act("/api/wipe", {scenario:n, leaveStopped:leave}, "Wiped " + n + "." + after, "Wiping " + n + "...");
+};
 $("logout").onclick = async () => { try { await api("POST", "/api/logout", {}); } catch(e){} showLogin(); };
 $("loginform").onsubmit = async ev => {
   ev.preventDefault();
@@ -391,6 +449,10 @@ def make_handler(auth, call_helper):
                 args = ["switch", str(data.get("scenario", ""))]
             elif path == "/api/wipe":
                 args = ["wipe", str(data.get("scenario", ""))]
+                if data.get("leaveStopped") is True:
+                    args.append("stopped")
+            elif path == "/api/lab":
+                args = ["lab", str(data.get("action", ""))]
             if args is None:
                 return self.js(404, {"error": "not found"})
             code, out = call_helper(*args)

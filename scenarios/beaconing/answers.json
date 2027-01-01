@@ -1,0 +1,21 @@
+{
+  "note": "The form on the brief. The answers differ per run: answers() in gen.py.",
+  "unchecked": "Questions 3 to 5 have no single right answer, so they are not checked here.",
+  "checks": [
+    {
+      "prompt": "1. Infected workstations, and the destination of each",
+      "rows": 4,
+      "fields": [
+        { "label": "Workstation", "placeholder": "name or address" },
+        { "label": "Destination", "placeholder": "domain or address, as in the logs" }
+      ]
+    },
+    {
+      "prompt": "2. Destinations of periodic traffic that is legitimate (any three)",
+      "rows": 3,
+      "fields": [
+        { "label": "Destination", "placeholder": "domain or address, as in the logs" }
+      ]
+    }
+  ]
+}

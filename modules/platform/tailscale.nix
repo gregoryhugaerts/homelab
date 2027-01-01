@@ -38,7 +38,7 @@ in
       authKeyFile =
         if cfg.authKeyFromSops then config.sops.secrets."tailscale/authkey".path else null;
       extraUpFlags = lib.optionals cfg.advertiseLab [
-        "--advertise-routes=10.77.0.0/24"
+        "--advertise-routes=${config.lab.subnet}"
         "--snat-subnet-routes=false"
       ];
     };

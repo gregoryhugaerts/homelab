@@ -1,0 +1,50 @@
+#+TITLE: Brief: mystery
+
+* Task
+A company with twelve workstations, a small Windows domain and a web proxy goes through a working day. Something may have happened. There can be several attacks in these logs, one, or none at all. They have nothing to do with each other, and each one starts from a different workstation. Every time this lab starts over, it picks other attacks.
+
+Some things look odd but are normal here. Finding out which is part of the task.
+
+* How to connect
+Open the *SIEM* tab at the top of this page and log in with the account the lab admin made for you. You cannot see anything outside the SIEM, so everything you need is in the logs.
+Time starts eight hours back. The history is already loaded; the rest plays out live over the next 50 minutes, so new events keep arriving while you work. An attack can still start during that time.
+
+* The network (exists only in the logs)
+| What        | Address         | Role                                  |
+|-------------+-----------------+---------------------------------------|
+| WS-101..112 | 10.40.1.101-112 | workstations, one user each           |
+| DC01        | 10.40.0.10      | domain controller                     |
+| FS01        | 10.40.0.20      | file server                           |
+| BACKUP01    | 10.40.0.50      | runs the scheduled backup job         |
+| Proxy       | 10.40.0.5       | all web traffic goes through it       |
+| Resolver    | 10.40.0.2       | clients query it directly             |
+| PRN-01      | 10.40.2.20      | printer, allowed out directly         |
+The administrator works on the domain controller from WS-111 with the account adm-jreyes. Two workstations have an approved remote-management agent, AcmeRMM.
+
+* The data
+Six sources (names start with =lab-mys-=):
+| Source           | Fields                                                                         |
+|------------------+--------------------------------------------------------------------------------|
+| lab-mys-proxy    | client, user, method, host, uri, status, bytes_out, bytes_in, ua, category, duration_ms |
+| lab-mys-dns      | client, resolver, qname, qtype, rcode, answer, ttl                             |
+| lab-mys-flow     | src, dst, dport, proto, bytes_out, bytes_in, flows, action, window_s           |
+| lab-mys-sysmon   | EventID (1, 3, 8, 10, 11), Computer, User, Image, CommandLine, ParentImage and so on |
+| lab-mys-security | EventID, Computer, TargetUserName, LogonType, IpAddress, NewProcessName, CommandLine and so on |
+| lab-mys-system   | EventID 7045 (service installed)                                               |
+Notes on how it behaves like a real network:
+- The proxy inspects TLS except for cloud-storage domains: for those it logs =CONNECT= only, with no URL.
+- Flow records are five-minute summaries for proxied traffic (client to proxy, proxy to internet) and single records for direct connections.
+- Not every process start is in both the Security log (4688) and Sysmon (1).
+
+* Useful searches
+Text matches ignore case. The SIEM's own query help lists the full syntax (operators, =in=, =not=, =| stats=).
+- =source = "lab-mys-proxy" and data.client = 10.40.1.102 and data.method = "GET"=
+- =source = "lab-mys-security" | stats count by data.EventID | sort -count=
+- =source = "lab-mys-sysmon" and data.EventID = 1 and data.Computer ~ "WS-104"=
+- =source = "lab-mys-flow" | stats sum(data.bytes_out) as sent by data.src | sort -sent=
+
+* Questions to answer
+1. Which attacks took place, from which workstation, and which ATT&CK technique is each?
+2. How many are there? Say so only when you are sure you are done.
+3. Which of your rules caught them, and which ones did you only find by hand?
+4. What looked like an attack but was not, and how could you tell?

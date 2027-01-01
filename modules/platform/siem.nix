@@ -6,8 +6,9 @@ let
     backendSrc = self.inputs.mini-siem;
     frontendSrc = self.inputs.mini-siem-frontend;
   };
-  ip = "10.77.0.40";
-  secretsDir = "/persist/siem";
+  ip = cfg.address;
+  inherit (cfg) secretsDir;
+  hostAddress = config.lab.hostAddress;
 
   # Start scripts read the key from the credentials directory, so it is never in the
   # nix store or on a command line.
@@ -19,6 +20,12 @@ let
     export MINI_SIEM_API_KEY=$(cat "$CREDENTIALS_DIRECTORY/api-key")
     export MINI_SIEM_SECRET_KEY=$(cat "$CREDENTIALS_DIRECTORY/secret-key")
     exec ${siem.frontendEnv}/bin/waitress-serve --listen=0.0.0.0:5000 mini_siem_frontend:app
+  '';
+  # Only the two files it needs: ${../../tools} would copy the whole folder, tests and
+  # caches included, into the lab's store.
+  beaconDetect = pkgs.runCommand "lab-beacon-detect-src" { } ''
+    install -Dm644 ${../../tools/beacon_detect.py} $out/beacon_detect.py
+    install -Dm644 ${../../tools/siemclient.py} $out/siemclient.py
   '';
   # Runs as the same user and directory as the backend, so it edits the same database.
   provision = pkgs.writeShellScript "mini-siem-provision" ''
@@ -51,14 +58,36 @@ in
   #  - Web interface: open on br-lab. Reach it from your attack laptop through the
   #    Tailscale route or WireGuard: http://10.77.0.40:5000
   #  - Data lives in the container's /var/lib/mini-siem, i.e. in the scenario state.
-  options.lab.siem.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = true;
-    description = "Run mini-siem in a container (10.77.0.40) in every scenario.";
+  options.lab.siem = {
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Run mini-siem in a container (lab.siem.address) in every scenario.";
+    };
+    # Fixed, not per scenario: the guest tunnel and the firewall tests rely on it.
+    address = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = "10.77.0.40";
+      description = "Address of the SIEM container on br-lab.";
+    };
+    url = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = "http://${cfg.address}:8000";
+      defaultText = lib.literalExpression ''"http://''${config.lab.siem.address}:8000"'';
+      description = "Backend URL as reachable from the host. Other lab modules default to it.";
+    };
+    secretsDir = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = "/persist/siem";
+      description = "Root-only directory with the API key, session key and account list.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
-    lab.shipper.url = lib.mkDefault "http://${ip}:8000";
+    lab.shipper.url = lib.mkDefault cfg.url;
 
     # Guests get the web interface (behind a login of their own) through `ssh -L`, and
     # nothing else. It is not read-only: any SIEM login can search, create, change and
@@ -66,7 +95,7 @@ in
     # are also blocked from the backend API port, as a second layer behind the API key.
     lab.guest.forwardPorts = [ "${ip}:5000" ];
     lab.guest.outputRules = ''
-      meta skgid 5000 ip daddr ${ip} tcp dport 8000 drop
+      meta skgid ${toString config.lab.guest.gid} ip daddr ${ip} tcp dport 8000 drop
     '';
 
     containers.siem = {
@@ -78,10 +107,10 @@ in
       # The API key, the frontend's session key and the account list, read-only.
       bindMounts."/run/siem-secrets" = { hostPath = secretsDir; isReadOnly = true; };
       config = { ... }: {
-        networking.defaultGateway = "10.77.0.1";
+        networking.defaultGateway = hostAddress;
         networking.firewall.allowedTCPPorts = [ 5000 ];
         networking.firewall.extraCommands = ''
-          iptables -A nixos-fw -p tcp -s 10.77.0.1 --dport 8000 -j nixos-fw-accept
+          iptables -A nixos-fw -p tcp -s ${hostAddress} --dport 8000 -j nixos-fw-accept
         '';
 
         systemd.services.mini-siem = {
@@ -119,7 +148,7 @@ in
           };
         };
 
-        # The backend logs every SQL statement (echo=True); keep that out of RAM.
+        # Keep the container's logs (uvicorn logs every request) small: its RAM is limited.
         services.journald.settings.Journal = {
           RuntimeMaxUse = "30M";
           SystemMaxUse = "30M";
@@ -162,8 +191,8 @@ in
       # Query the SIEM from the host (admins; it reads the root-only secrets).
       (pkgs.writeShellScriptBin "lab-beacon-detect" ''
         [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
-        export MINI_SIEM_API_URL=''${MINI_SIEM_API_URL:-http://${ip}:8000}
-        exec ${pkgs.python3}/bin/python3 ${../../tools}/beacon_detect.py "$@"
+        export MINI_SIEM_API_URL=''${MINI_SIEM_API_URL:-${cfg.url}}
+        exec ${pkgs.python3}/bin/python3 ${beaconDetect}/beacon_detect.py "$@"
       '')
       # Manage the SIEM web logins. The list is the source of truth: every scenario
       # start (and every change made here) recreates exactly these accounts.

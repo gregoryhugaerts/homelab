@@ -57,6 +57,7 @@ in
     environment.systemPackages = [
       # The real one needs the flake and 11 GB of tools. This one shows what it was asked.
       (lib.hiPrio (pkgs.writeShellScriptBin "ctf" ''echo "ctf $*"; echo "env $IP $DOMAIN $LHOST"''))
+      (pkgs.writeShellScriptBin "dfir" ''echo "dfir $*"; echo "env $IP $PORT"; pwd'')
     ];
   };
 
@@ -112,6 +113,20 @@ in
         assert '"on_vpn": true' in room("status --json")
         room("vpn up", ok=False)
 
+    with subtest("each platform has its own VPN file"):
+        room("platform nonsense", ok=False)
+        file = '"vpn_file": "/home/gregory/my room.ovpn"'
+        room("platform thm")
+        assert file in room("status --json")  # from before there were platforms
+        room("platform academy")
+        assert '"vpn_file": ""' in room("status --json")
+        room("vpn down")
+        assert "which file" in room("vpn up", ok=False)
+        room("vpn up \"/home/gregory/my room.ovpn\"")
+        assert file in room("status --json")
+        room("platform htb")
+        assert '"vpn_file": ""' in room("status --json")
+
     with subtest("actions"):
         assert "-oA /home/gregory/rooms/k2/nmap/full 10.10.1.3" in room("scan full")
         assert "penelope -i tun0 -p 4444" in room("listen")
@@ -135,6 +150,16 @@ in
         room("tools nonsense", ok=False)
         client.succeed("rm -r /home/gregory/rooms/k2/shell")
 
+    with subtest("target on the internet, with a port"):
+        room("target 94.237.1.2:x", ok=False)
+        out = room("target 94.237.1.2:31337")
+        assert "94.237.1.2:31337" in out and "Warning" not in out, out
+        out = room("scan")
+        assert "-p 31337" in out and "nmap/initial 94.237.1.2" in out, out
+        assert room("url web").strip() == "http://94.237.1.2:31337/"
+        out = room("forensics vol -h")
+        assert "dfir vol -h" in out and "env 94.237.1.2 31337" in out and "rooms/k2" in out, out
+
     with subtest("target outside the VPN"):
         room("target 192.168.1.1")
         assert "not the VPN" in room("status")
@@ -142,9 +167,13 @@ in
     with subtest("VPN down, and up again without a file"):
         room("vpn down")
         client.fail("ip link show tun0")
+        room("platform academy")
         assert "you are 10.9.0." in room("vpn up")
+        room("platform htb")
         room("vpn down")
+        assert '"platform": "htb"' in room("new k2 && room status --json")
         room("new other")
+        assert '"platform": ""' in room("status --json")
         assert "Target  none" in room("status")
   '';
 }

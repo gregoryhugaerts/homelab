@@ -3,17 +3,23 @@
 
 Run once per scenario by systemd (modules/platform/replay.nix). Config (JSON, argv[1]):
   url             mini-siem base URL
-  generator       path of a Python file with generate(rng, history_s, live_s) -> (events, key)
-  seed            random seed, so every run of a scenario is identical
+  generator       path of the scenario's gen.py (contract: lab_run.py)
+  seed            the seed of a new run; null picks a random one, so every run is different
   mode            hybrid | bulk | live
   speed           live-phase speed-up (2 = twice as fast; timestamps are compressed too)
   historyMinutes  how much past the generator should cover
   liveMinutes     how much future (the live phase) the generator should cover
   stateFile       progress, so a restart or reboot carries on instead of starting over
   keyFile         where the answer key is written (root only, never sent to the SIEM)
+  answersFile     where the accepted answers of this run go, for answer_check.py; null: nowhere
+  answersGroup    the group that may read them
 
-Generator contract: events are dicts {"t": seconds relative to scenario start (negative
-= the past), "source": name, "data": {...}}. key is any JSON-able answer key.
+The seed of a run is chosen once and kept in the state file until the lab is wiped. Whoever has
+the seed has the answers, so that file is root only.
+
+The state file also holds what the admin page shows (lab_ctl_root.py reads it): total and
+history (event counts), liveSeconds (length of the live phase) and ready (false until the
+SIEM answers). Those are counts and times only, so they give nothing away.
 
 Modes:
   hybrid  t < 0 is loaded at once with past timestamps (the history); t >= 0 is sent
@@ -21,27 +27,21 @@ Modes:
   bulk    everything is loaded at once, shifted so the last event is "now".
   live    everything is streamed from "now", at the given speed.
 """
-import importlib.util
+import grp
 import json
 import os
-import random
+import secrets
 import sys
 import time
 import urllib.error
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import lab_run  # noqa: E402
 import siemclient  # noqa: E402  (API key and login, see siemclient.py)
 
 BATCH = 500
 WAIT_SIEM = 300  # seconds to wait for the SIEM to come up
-
-
-def load_generator(path):
-    spec = importlib.util.spec_from_file_location("lab_generator", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def load_state(path):
@@ -53,10 +53,18 @@ def load_state(path):
 
 
 def save_state(path, state):
-    tmp = path + ".tmp"
-    with open(tmp, "w") as fh:
-        json.dump(state, fh)
-    os.replace(tmp, path)
+    lab_run.write_private(path, state)
+
+
+def pick_seed(cfg, state):
+    """The seed of this run. Once chosen, a run keeps it, whatever the config says later."""
+    if "seed" in state:
+        return state["seed"]
+    if state:
+        return 1  # a run from before seeds were saved: they all had seed 1
+    if cfg["seed"] is not None:
+        return cfg["seed"]
+    return 2 + secrets.randbits(62)  # too many to try them all; fits an integer in Nix
 
 
 def iso(epoch):
@@ -80,10 +88,11 @@ def main(config_path):
     with open(config_path) as fh:
         cfg = json.load(fh)
     state = load_state(cfg["stateFile"])
+    state["seed"] = pick_seed(cfg, state)
+    save_state(cfg["stateFile"], state)  # before anything else, so a crash can't change it
 
-    events, key = load_generator(cfg["generator"]).generate(
-        random.Random(cfg["seed"]), cfg["historyMinutes"] * 60, cfg["liveMinutes"] * 60)
-    events.sort(key=lambda e: e["t"])  # stable, so the order is the same every run
+    run = lab_run.make_run(cfg["generator"], state["seed"], cfg["historyMinutes"] * 60, cfg["liveMinutes"] * 60)
+    events = run["events"]
     if cfg["mode"] == "bulk":
         shift = -events[-1]["t"]
     elif cfg["mode"] == "live":
@@ -95,12 +104,19 @@ def main(config_path):
     speed = float(cfg["speed"])
 
     if not os.path.exists(cfg["keyFile"]):
-        fd = os.open(cfg["keyFile"], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            json.dump(key, fh, indent=2)
+        lab_run.write_private(cfg["keyFile"], run["key"], indent=2)
+    if cfg.get("answersFile") and run["answers"] is not None:
+        lab_run.write_private(cfg["answersFile"], run["answers"], grp.getgrnam(cfg["answersGroup"]).gr_gid)
 
     sent = state.get("sent", 0)
     total = len(events)
+    state.update(
+        total=total,
+        history=sum(1 for e in events if e["t"] <= 0),
+        liveSeconds=max(0.0, events[-1]["t"] / speed),
+        ready=False,
+    )
+    save_state(cfg["stateFile"], state)
     if sent >= total:
         print(f"lab-replay: nothing left to send ({total} events already in the SIEM)")
         return
@@ -113,6 +129,7 @@ def main(config_path):
         })["id"]
 
     anchor = state.setdefault("anchor", time.time())
+    state["ready"] = True
     save_state(cfg["stateFile"], state)
 
     def due(e):  # when to send: the past at once, the future at its pace

@@ -1,10 +1,10 @@
 { config, lib, ... }:
 let
   cfg = config.lab;
-  subnet = "10.77.0.0/24";
+  prefixLength = lib.toInt (lib.last (lib.splitString "/" cfg.subnet));
 in
 {
-  imports = [ ./attacker.nix ./tailscale.nix ./shipper.nix ./siem.nix ./replay.nix ./ctl.nix ./brief.nix ./sensor.nix ];
+  imports = [ ./attacker.nix ./tailscale.nix ./shipper.nix ./siem.nix ./replay.nix ./ctl.nix ./brief.nix ./practice.nix ./sensor.nix ];
 
   options.lab = {
     scenario = lib.mkOption {
@@ -16,6 +16,27 @@ in
       type = lib.types.path;
       default = "/persist/lab/state";
       description = "Per-scenario state lives in <stateRoot>/<scenario>. Teardown deletes it.";
+    };
+
+    statePath = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = "${cfg.stateRoot}/${cfg.scenario}";
+      defaultText = lib.literalExpression ''"''${config.lab.stateRoot}/''${config.lab.scenario}"'';
+      description = "State directory of the active scenario. Set from stateRoot and scenario.";
+    };
+
+    # One place for the lab addresses, so modules and scenarios do not repeat them.
+    subnet = lib.mkOption {
+      type = lib.types.str;
+      default = "10.77.0.0/24";
+      description = "Address block of br-lab, the bridge all lab containers are on.";
+    };
+
+    hostAddress = lib.mkOption {
+      type = lib.types.str;
+      default = "10.77.0.1";
+      description = "The host's address on br-lab; the containers' default gateway.";
     };
 
     isolation = lib.mkOption {
@@ -47,11 +68,11 @@ in
       message = "lab.uplink must be set when lab.isolation is not \"full\".";
     }];
 
-    # Internal bridge for all lab containers. The host owns 10.77.0.1.
+    # Internal bridge for all lab containers. The host owns lab.hostAddress.
     networking.bridges.br-lab.interfaces = [ ];
     networking.interfaces.br-lab = {
       useDHCP = false;
-      ipv4.addresses = [{ address = "10.77.0.1"; prefixLength = 24; }];
+      ipv4.addresses = [{ address = cfg.hostAddress; inherit prefixLength; }];
     };
 
     # Single definition: attacker.nix and tailscale.nix must not set this themselves.
@@ -83,7 +104,7 @@ in
         ${lib.optionalString (cfg.isolation != "full") ''
           chain postrouting {
             type nat hook postrouting priority srcnat; policy accept;
-            oifname "${cfg.uplink}" ip saddr ${subnet} masquerade
+            oifname "${cfg.uplink}" ip saddr ${cfg.subnet} masquerade
           }
         ''}
       '';
@@ -91,7 +112,7 @@ in
 
     # Container root filesystems for the active scenario live under its own state root,
     # so `lab teardown` can delete them without touching host state.
-    environment.persistence."${cfg.stateRoot}/${cfg.scenario}" = {
+    environment.persistence.${cfg.statePath} = {
       hideMounts = true;
       directories = [ "/var/lib/nixos-containers" ];
     };

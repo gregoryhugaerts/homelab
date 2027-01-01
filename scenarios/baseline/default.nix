@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ config, lib, ... }:
 {
   # Scenario: baseline. Stub with one target to prove the platform works.
   # Add hosts here; keep each container's MemoryMax small (8 GB host).
@@ -15,7 +15,7 @@
     config = { ... }: {
       imports = [ ../../modules/container-guest.nix ]; # lets the host guest user ssh in
       # Replies to the attack tunnel (10.77.1.0/24) go back through the host.
-      networking.defaultGateway = "10.77.0.1";
+      networking.defaultGateway = config.lab.hostAddress;
       services.nginx = {
         enable = true;
         # Without a virtual host nginx listens on nothing.

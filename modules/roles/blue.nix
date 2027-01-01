@@ -1,4 +1,8 @@
 { lib, pkgs, ... }:
+let
+  # Work without files in /etc, see there.
+  wrappers = pkgs.callPackage ../../pkgs/analysis-wrappers.nix { };
+in
 {
   # Blue team role: detection and log analysis, plus building and administering the lab.
   programs.wireshark = {
@@ -14,18 +18,20 @@
     chainsaw # search Windows event logs with Sigma rules
     sigma-cli # convert and check Sigma rules
     sqlitebrowser
-    suricata # run rules over a pcap
+    wrappers.suricata # run rules over a pcap
     tcpdump
-    volatility3
+    wrappers.volatility3
     yara-x
     zeek
+    # `dfir` opens a shell with these and more, such as YARA, Snort and Sleuth Kit.
+    (callPackage ../../pkgs/tool-shell.nix { } "dfir")
 
     # Lab administration: build here, deploy over SSH
     age
     nixos-anywhere
     nixos-rebuild-ng
     restic
-    # Mounts the backup drive, runs tools/lab-backup.sh and unmounts. Not in tools/: that
+    # Mounts the backup drive, runs pkgs/lab-backup-restic.sh and unmounts. Not in tools/: that
     # folder goes into every lab. ssh and diff come from the system, with its ssh settings.
     (writeShellApplication {
       name = "lab-backup";

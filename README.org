@@ -8,17 +8,18 @@ A security lab on NixOS: a host that boots from a clean root every time, switcha
 - *Isolated by default:* the lab network has no route out (=lab.isolation = "full"=). A scenario can raise it to NAT or LAN access explicitly.
 - *Own SIEM in every lab:* [[https://github.com/gregoryhugaerts/mini-siem][mini-siem]] runs in a container with API key and user logins, generated on first boot and kept outside the repo.
 - *Generated logs for blue-team labs:* a scenario can ship a Python generator instead of victim machines. Logs are loaded as history, then the scenario plays out in real time (modes: =hybrid=, =bulk=, =live=).
-- *Admin page:* a small web interface to start, stop, restart and switch labs and to wipe their state (=modules/platform/ctl.nix=, port 8080). It runs unprivileged; a root helper validates every action.
-- *Guest portal:* one page with a spoiler-free brief and the SIEM as tabs (=modules/platform/brief.nix=, port 8081, with the SIEM proxied on 5000). Guests need only Tailscale and a browser.
-- *Remote access:* Tailscale subnet route for the lab network, WireGuard for an attack laptop, unprivileged guest accounts for colleagues who may only use running labs.
-
+- *A different attack every run:* the host picks a random seed per run, so a wipe gives other machines, names, addresses and times, and old answers no longer fit (=tools/lab_run.py=).
+- *Admin page:* a small web interface to stop and start a lab, restart its services, switch scenario, follow the replay and wipe saved state (=modules/platform/ctl.nix=, port 8080). It runs unprivileged; a root helper validates every action.
+- *Guest portal:* one page with a spoiler-free brief and the SIEM as tabs (=modules/platform/brief.nix=, port 8081, with the SIEM proxied on 5000). Guests need only Tailscale and a browser. Under the brief, a form checks answers on the host without sending them to the page (=tools/answer_check.py=), and a second one runs your own detection rules on random practice labs and shows what they catch and miss (=modules/platform/practice.nix=).
+- *Remote access:* Tailscale subnet route for the lab network, WireGuard for an attack laptop, unprivileged guest accounts for colleagues who may only use running labs. They never get a shell on the host.
+- *Automatic cleanup:* once a week, old NixOS generations go, but the newest one of every scenario stays (=modules/cleanup.nix=).
 - *Analyst workstation:* =ops-blue1= is a NixOS desktop with detection and lab administration tools, and Claude Code inside Emacs. It runs as a VM, or on a laptop with an encrypted disk and a root that starts empty at every boot. It is built from a shared base plus roles (=modules/workstation/=, =modules/roles/=).
 - *Emacs as window manager:* the workstation starts [[https://github.com/ezemtsov/ewm][EWM]], a Wayland desktop inside Emacs, with screen lock, volume bar, screenshots and a colored label per machine added (=modules/workstation/ewm.nix=). Xfce is the fallback.
 - *Two browsers:* Firefox gets its extensions and settings from the flake. The everyday one has the password manager; =firefox-ctf= has the web testing extensions in a profile of its own, away from the passwords (=modules/workstation/firefox.nix=, =modules/roles/ctf.nix=).
 - *Notes on every device:* Syncthing keeps the lab notes the same on the laptop, a phone and a desktop, over Tailscale only: no announcing, no relays, and the port is open on =tailscale0= alone. Replaced versions are kept for a year, and files of CTF rooms stay on the laptop (=modules/workstation/notes-sync.nix=).
 - *Lab firewall (not installed yet):* =net-fw1= puts a Raspberry Pi 4 between the home network and the lab. The lab can reach the internet but not the home network, and Suricata watches the traffic. Alerts stay on the Pi, or go to the lab's SIEM when switched on (=modules/gateway/=). It is tested in three VMs (=tests/firewall.nix=).
-- *CTF shell:* =ctf= (or =nix develop .#ctf=) opens a shell with CTF and TryHackMe tools, without installing them (=pkgs/ctf-tools.nix=). =room= keeps the target and the VPN of a room and runs the usual steps (=pkgs/room.sh=); it is tested against a real OpenVPN server in two VMs (=tests/room.nix=).
-- *Tested backups:* =tools/lab-backup.sh= makes an encrypted restic backup of the laptop and the lab host, then does a test restore.
+- *CTF shell:* =ctf= (or =nix develop .#ctf=) opens a shell with CTF and TryHackMe tools, without installing them (=pkgs/ctf-tools.nix=). =room= keeps the target and the VPN of a room and runs the usual steps (=pkgs/room.sh=); it is tested against a real OpenVPN server in two VMs (=tests/room.nix=). =dfir= does the same as =ctf= for forensics and detection tools (=pkgs/dfir-tools.nix=).
+- *Tested backups:* =pkgs/lab-backup-restic.sh= makes an encrypted restic backup of the laptop and the lab host, then does a test restore.
 
 * Scenarios
 | Scenario    | Type      | What it is                                                                                         |
@@ -26,11 +27,12 @@ A security lab on NixOS: a host that boots from a clean root every time, switcha
 | baseline    | container | one web container, proves the platform works                                                       |
 | beaconing   | generated | four C2 implants of rising stealth hidden among legitimate periodic traffic (proxy, DNS, flow, Sysmon) |
 | win-lateral | generated | password spray, remote service execution, credential dumping and a new Domain Admin (Windows logs) |
+| mystery     | generated | zero to six random attacks out of sixteen techniques, among harmless look-alikes (all six log sources) |
 Each generated scenario has a README with the exercise, a =brief.org= for guests, and an answer key that only root can read on the host.
 
 * Layout
 #+begin_example
-flake.nix              one NixOS system per (host, scenario), per workstation and for the firewall, plus the CTF shell
+flake.nix              one NixOS system per (host, scenario), per workstation and for the firewall, plus the CTF and forensics shells
 hosts/lab-<name>/      a lab host: disk layout, hardware, users
 hosts/ops-<name>/      a workstation: roles, one hardware file per target; hosts/run-vm.sh starts the VM
 hosts/net-<name>/      the lab firewall; hosts/build-arm.sh builds its image on an x86 machine
@@ -41,10 +43,10 @@ modules/hardware/      drivers and power settings per laptop model
 modules/workstation/   shared workstation desktop, disk encryption, USB installer, notes sync
 modules/roles/         tools per workstation role (blue, ctf)
 scenarios/<name>/      one lab each (default.nix, plus gen.py and brief.org for generated ones)
-tools/                 log replay, log shipper, SIEM client, beacon detector, admin page, brief renderer, backup, tests
+tools/                 log replay, log shipper, SIEM client, beacon detector, admin page, brief renderer, answer check, rule test, tests
 notes/                 design notes
-pkgs/                  mini-siem packaging, CTF tool list, room command
-tests/                 VM tests of the room command and the firewall
+pkgs/                  mini-siem packaging, CTF and forensics tool lists, room command, backup
+tests/                 VM tests of the room command, firewall, admin page, guest access, brief, rule test and cleanup
 INSTALL.org            installation (USB or headless) and operations
 #+end_example
 

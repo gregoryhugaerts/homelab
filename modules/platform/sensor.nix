@@ -1,6 +1,7 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.lab.sensor;
+  secrets = config.lab.siem.secretsDir;
 
   receiver = pkgs.runCommand "lab-sensor-receiver" { } ''
     install -Dm644 ${./sensor_receiver.py} $out/sensor_receiver.py
@@ -27,7 +28,8 @@ in
     };
     url = lib.mkOption {
       type = lib.types.str;
-      default = "http://10.77.0.40:8000"; # the SIEM container, see siem.nix
+      default = config.lab.siem.url;
+      defaultText = lib.literalExpression "config.lab.siem.url";
       description = "mini-siem backend URL, as reachable from the host.";
     };
   };
@@ -52,7 +54,7 @@ in
       environment.LAB_SIEM_SECRETS = "%d";
       serviceConfig = {
         ExecStart = "${pkgs.python3}/bin/python3 ${receiver}/sensor_receiver.py ${toString cfg.port} ${cfg.address} ${cfg.url} ${cfg.source}";
-        LoadCredential = [ "api-key:/persist/siem/api-key" "users:/persist/siem/users" ];
+        LoadCredential = [ "api-key:${secrets}/api-key" "users:${secrets}/users" ];
         DynamicUser = true;
         ProtectHome = true;
         PrivateDevices = true;

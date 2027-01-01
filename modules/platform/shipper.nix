@@ -1,7 +1,7 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.lab.shipper;
-  statePath = "${config.lab.stateRoot}/${config.lab.scenario}";
+  statePath = config.lab.statePath;
 
   sourceType = lib.types.submodule {
     options = {

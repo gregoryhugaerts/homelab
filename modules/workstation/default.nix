@@ -70,7 +70,11 @@
   # Runs prebuilt binaries that npm and uv download (portfolio site, Python tools).
   programs.nix-ld.enable = true;
 
-  fonts.packages = [ pkgs.jetbrains-mono pkgs.hack-font ];
+  fonts.packages = [
+    pkgs.jetbrains-mono
+    pkgs.hack-font
+    pkgs.nerd-fonts.symbols-only # icons in Emacs; without it, Emacs stays plain text
+  ];
 
   environment.systemPackages = with pkgs; [
     # The terminals vterm and ghostel have a native module, so they come from nixpkgs. The

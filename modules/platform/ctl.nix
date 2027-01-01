@@ -8,12 +8,19 @@ let
     map (n: "container@${n}.service") (lib.attrNames config.containers)
     ++ lib.optional config.lab.replay.enable "lab-replay.service";
 
+  # Exists while this lab is stopped from the web interface. Outside the scenario's state, so
+  # a wipe does not remove it.
+  stoppedDir = "/persist/lab/stopped";
+  notStopped.unitConfig.ConditionPathExists = "!${stoppedDir}/${config.lab.scenario}";
+
   confFile = pkgs.writeText "lab-ctl.json" (builtins.toJSON {
-    inherit units;
+    inherit units stoppedDir;
     scenario = config.lab.scenario;
     host = config.networking.hostName;
     flakeDir = cfg.flakeDir;
     stateRoot = toString config.lab.stateRoot;
+    # Bind-mounted from the scenario's state; a wipe empties these but keeps them.
+    stateDirs = map (d: d.dirPath) config.environment.persistence.${config.lab.statePath}.directories;
     replayState = "/var/lib/lab-replay/state.json";
     systemctl = "${config.systemd.package}/bin/systemctl";
     systemdRun = "${config.systemd.package}/bin/systemd-run";
@@ -72,25 +79,32 @@ in
       users = [ "labctl" ];
       commands = map
         (args: { command = "${pkg}/bin/lab-ctl-root ${args}"; options = [ "NOPASSWD" ]; })
-        [ "status" "log" "unit *" "switch *" "wipe *" ];
+        [ "status" "log" "unit *" "lab *" "switch *" "wipe *" ];
     }];
 
-    systemd.services.lab-ctl = {
-      description = "Lab control web interface";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "network.target" ];
-      serviceConfig = {
-        ExecStart = "${pkg}/bin/lab-ctl --helper ${pkg}/bin/lab-ctl-root --passfile ${passfile} --port ${toString cfg.port}";
-        User = "labctl";
-        Group = "labctl";
-        StateDirectory = "lab-ctl";
-        StateDirectoryMode = "0700";
-        Restart = "on-failure";
-        # NoNewPrivileges stays off on purpose: the service uses sudo for the helper.
-        PrivateTmp = true;
-        ProtectHome = true;
-      };
-    };
+    # A condition instead of not starting them: it also holds at boot, after a rebuild, and
+    # when another unit pulls one in (lab-replay wants the SIEM).
+    systemd.services = lib.mkMerge [
+      (lib.genAttrs (map (lib.removeSuffix ".service") units) (_: notStopped))
+      {
+        lab-ctl = {
+          description = "Lab control web interface";
+          wantedBy = [ "multi-user.target" ];
+          after = [ "network.target" ];
+          serviceConfig = {
+            ExecStart = "${pkg}/bin/lab-ctl --helper ${pkg}/bin/lab-ctl-root --passfile ${passfile} --port ${toString cfg.port}";
+            User = "labctl";
+            Group = "labctl";
+            StateDirectory = "lab-ctl";
+            StateDirectoryMode = "0700";
+            Restart = "on-failure";
+            # NoNewPrivileges stays off on purpose: the service uses sudo for the helper.
+            PrivateTmp = true;
+            ProtectHome = true;
+          };
+        };
+      }
+    ];
 
     # Reachable over Tailscale (and on loopback through an ssh tunnel). Not on the LAN,
     # not on br-lab, so lab containers and guests cannot reach it.

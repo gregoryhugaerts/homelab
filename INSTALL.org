@@ -88,17 +88,15 @@ ssh admin@<lab-ip>
   #+end_src
 
 * 8. Switching scenarios
-Use =boot= plus a reboot, not =switch=: the scenario's state mount changes, and the reboot gives a clean root anyway.
+Pick the scenario on the admin page (section 13) and press =Switch=, or do the same on the host:
 #+begin_src sh
-cd /persist/homelab
-sudo nixos-rebuild boot --flake .#lab-blue1-<scenario>
-sudo reboot
+sudo nixos-rebuild switch --flake path:/persist/homelab#lab-blue1-<scenario>
 #+end_src
-Output names are =<host>-<scenario>=, one per directory under =scenarios/=. Scenario state lives in =/persist/lab/state/<scenario>/=. Until the =lab= CLI exists, tear down by hand:
-#+begin_src sh
-sudo systemctl stop 'container@*'
-sudo rm -rf /persist/lab/state/<scenario>      # add tar czf first to archive
-#+end_src
+- No reboot is needed: the switch stops the old scenario's containers, mounts the new scenario's state and starts its containers.
+- The admin page runs this command as the =lab-switch= service, so it carries on if the page restarts or you close it. Follow it on the page or with =journalctl -fu lab-switch=.
+- Output names are =<host>-<scenario>=, one per directory under =scenarios/=.
+- Scenario state lives in =/persist/lab/state/<scenario>/= and stays there after a switch. Delete it with =Wipe= on the admin page. Do not =rm -rf= the state of the running scenario: its directories are mounted into the system, and the lab then cannot start until a reboot.
+- To archive a run first, press =Stop lab=, then: =sudo sh -c 'umask 077; tar czf /persist/<scenario>.tar.gz -C /persist/lab/state <scenario>'=. The archive holds the seed, and so the answers; =umask= keeps it readable for root only.
 
 * 9. Optional: secrets
 1. Create =.sops.yaml= with the age key from step 5 and your own workstation key.
@@ -217,7 +215,7 @@ Host SSH from anywhere, plus the lab subnet through the host as a subnet router.
 - Lab hosts cannot open new connections into the tailnet: the forward chain only allows tailnet to lab, plus replies.
 
 * 12. Remote colleagues (one unprivileged host account each)
-Each person in =guests.nix= gets a plain account on the host: no sudo, no nix daemon, no SSH forwarding, and their processes may only talk to =lo= and =br-lab= (nftables rule by gid 5000). They cannot change the nix files. From the host they ssh into lab containers with the same account. Password login works only from Tailscale addresses (100.64.0.0/10); keys work from anywhere. Full system build verified; not yet tested on hardware.
+Each person in =guests.nix= gets a plain account on the host: no sudo, no nix daemon, no SSH forwarding, and their processes may only talk to =lo= and =br-lab= (nftables rule by gid 5000). They cannot change the nix files. They never get a shell on the host: =ssh alice@<host>= goes on to the lab container, which asks for the same password again. With several containers, =ssh -t alice@<host> <name>= picks one. Someone who logs in with a key uses =ssh -J alice@<host> alice@10.77.0.11=, because the host cannot pass a key on. In a scenario without containers for them (=lab.guest.containers= empty: beaconing, mystery and win-lateral) there is nothing to log in to, only the web pages and the =ssh -N -L= forward. Password login works only from Tailscale addresses (100.64.0.0/10); keys work from anywhere. Full system build verified; not yet tested on hardware.
 1. Create the password hash on the host (outside the repo, which is public). Generate a long random password and hand it to them:
    #+begin_src sh
    sudo install -d -m 700 /persist/guests
@@ -233,7 +231,7 @@ Each person in =guests.nix= gets a plain account on the host: no sudo, no nix da
 3. In =hosts/lab-blue1/default.nix= uncomment =lab.guest.enable = true;=. Containers they may enter must import =modules/container-guest.nix= and be listed in =lab.guest.containers= (baseline does this for web01).
 4. Apply: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-blue1-baseline=
 5. Tailscale: invite or share the node. In the ACL allow their user only the host's tailnet IP on port 22. Do not let them reach =10.77.0.0/24= through the subnet route: that route bypasses the host account limits.
-6. Test as the guest: =ssh alice@<host tailnet IP>= with the password works; =sudo -i= fails; =curl https://example.com= fails; =ssh alice@10.77.0.11= works with the same password; only the forwards allowed by =lab.guest.forwardPorts= work with =ssh -L= (everything else, and =-R=, is refused); the same login from the home LAN with the password is refused.
+6. Test as the guest, in baseline: =ssh alice@<host tailnet IP>= with the password, twice, ends in web01 (=hostname=); =sudo -i= fails; =curl https://example.com= fails; only the forwards allowed by =lab.guest.forwardPorts= work with =ssh -L= (everything else, and =-R=, is refused); the same login from the home LAN with the password is refused.
 7. Revoke: remove the entry from =guests.nix=, delete the hash file, rebuild, remove them from the tailnet.
 - They cannot change their own password (declarative users, root wiped each boot). To change one, regenerate the hash file; it takes effect at the next rebuild or reboot.
 - Residual risks: a weak or reused password, and a local privilege escalation on the host. Use the generated passwords, keep the host updated (=nix flake update= and rebuild), and only invite people you trust.
@@ -248,10 +246,54 @@ Each person in =guests.nix= gets a plain account on the host: no sudo, no nix da
 - List scenarios: the directories under =scenarios/=. Switch: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-blue1-<scenario>=. The previous scenario's containers stop; its state stays under =/persist/lab/state/<scenario>= until you delete it.
 - =modules/platform/siem.nix= puts mini-siem in a container (10.77.0.40) in every scenario (disable with =lab.siem.enable = false=): backend :8000 reachable only from the host, web interface :5000 open on the lab bridge. Each scenario has its own SIEM data, wiped with the scenario; the address and the guest tunnel stay the same. The source comes from the =mini-siem= and =mini-siem-frontend= flake inputs, pinned in =flake.lock=; =nix flake update mini-siem mini-siem-frontend= pulls the latest commits from GitHub.
 - Logins: current mini-siem needs an API key on every call and a user login to read data. On the host, =/persist/siem= (root only, never in the repo) holds =api-key=, =secret-key= (frontend sessions) and =users= (lines of "name password"). They are generated on first boot, together with the =lab-service= account the lab tools use. The container recreates exactly the accounts in =users= each time it starts, so wiping a scenario does not lose logins. Manage them with =lab-siem-user add|passwd|show|del <name>= and =lab-siem-user list= (each change applies at once; =add= and =passwd= print the new password once, =show= prints it again).
-- Reach the web interface from your attack laptop: approve the 10.77.0.0/24 route in Tailscale and run =sudo tailscale up --accept-routes=, then open =http://10.77.0.40:5000= and log in with an account from =lab-siem-user=. Guests use the portal (section 14). A guest with a host account can also use a single SSH tunnel: =ssh -L 5000:10.77.0.40:5000 <handle>@<host tailnet IP>=, then open =http://localhost:5000= and log in with the SIEM account you made for them (=sudo lab-siem-user add <handle>=; it is separate from their host password). Any other forward, remote forwards and SOCKS are refused (=lab.guest.forwardPorts= in =modules/platform/siem.nix=). The web interface is not read-only: any SIEM login can also create, change and delete rules, and change alerts (deleting a rule deletes its alerts too). The API port is blocked for guests. =lab-beacon-detect= is admin-only (it uses the root-only key and service login).
+- Reach the web interface from your attack laptop: approve the 10.77.0.0/24 route in Tailscale and run =sudo tailscale up --accept-routes=, then open =http://10.77.0.40:5000= and log in with an account from =lab-siem-user=. Guests use the portal (section 14). A guest with a host account can also use a single SSH tunnel: =ssh -N -L 5000:10.77.0.40:5000 <handle>@<host tailnet IP>=, then open =http://localhost:5000= and log in with the SIEM account you made for them (=sudo lab-siem-user add <handle>=; it is separate from their host password). Any other forward, remote forwards and SOCKS are refused (=lab.guest.forwardPorts= in =modules/platform/siem.nix=). The web interface is not read-only: any SIEM login can also create, change and delete rules, and change alerts (deleting a rule deletes its alerts too). The API port is blocked for guests. =lab-beacon-detect= is admin-only (it uses the root-only key and service login).
 - =modules/platform/shipper.nix= (=lab.shipper=) ships JSON-lines logs from containers to the SIEM every 30 s. Offsets are kept in the scenario's state directory.
-- =modules/platform/replay.nix= (=lab.replay=) is for blue-team scenarios made of generated logs, with no victim containers: a Python generator (=scenarios/<name>/gen.py=) produces the events, =tools/replay.py= sends them with real timestamps. Modes: =hybrid= (default; the history is loaded at once, the scenario plays out in real time), =bulk= (everything at once) and =live= (everything streamed). =lab.replay.speed= speeds up the live phase. The seed is fixed, so every run is identical. Progress is kept in the scenario's state, so a reboot carries on. The answer key is root-only: =sudo lab-replay-key=. First scenario: =win-lateral=.
-- The SIEM backend logs every SQL statement (=echo=True= in the app); that is the app's choice, not changed here.
+- =modules/platform/replay.nix= (=lab.replay=) is for blue-team scenarios made of generated logs, with no victim containers: a Python generator (=scenarios/<name>/gen.py=) produces the events, =tools/replay.py= sends them with real timestamps. Modes: =hybrid= (default; the history is loaded at once, the scenario plays out in real time), =bulk= (everything at once) and =live= (everything streamed). =lab.replay.speed= speeds up the live phase. Progress is kept in the scenario's state, so a reboot carries on. The answer key is root-only: =sudo lab-replay-key=. First scenario: =win-lateral=.
+- The SIEM keeps indexes for common fields and a text index for =~= on command lines and process paths (the query docs list them). After an update that adds one, the first start of each scenario takes a few seconds longer while it is built. The database is about twice the size it would be without them.
+** Seeds: a different attack every run
+- In =beaconing=, each run picks its own infected workstations, domains, addresses, file names, intervals and start times. The network, the legitimate software and the attack techniques stay the same, so a detection that relies on one of those details fails on the next run. In =win-lateral= the five steps stay the same, but who, from where, how and when differ.
+- The host picks a random seed when a run starts and keeps it until the lab is wiped. =Wipe= on the admin page therefore gives a new attack; a restart, reboot or rebuild does not.
+- Whoever has the seed has the answers. It is in =/var/lib/lab-replay/state.json=, which only root can read, and in the output of =sudo lab-replay-key=.
+- To play a run again, set =lab.replay.seed= in the scenario to its seed, then wipe. Seed 1 is the run the scenario's README describes. A seed set there is readable for every account on the host, so set it back to =null= afterwards.
+- To make a run without the lab: =python3 tools/lab_run.py scenarios/beaconing/gen.py --seed 7 --out run.json=. The file holds the events, the key and the accepted answers. Events of the attack have a field =attack=, which never goes to the SIEM. All spoilers, and never in this folder: it is copied into the Nix store.
+- For a new scenario: the optional functions =details= and =answers= in =gen.py= (see =tools/lab_run.py=). Keep what the brief says true for every seed. Tests: =python3 tools/test_lab_run.py=.
+- Changing =gen.py= also changes runs that are still going, because the events are generated again after a restart. Wipe such a lab. For =beaconing= and =win-lateral=, a test makes sure seed 1 stays the same.
+** The brief page
+=http://<host's Tailscale name>:8081=, for players, without a login (=modules/platform/brief.nix=). It shows =brief.org= of the scenario and the SIEM as a second tab.
+- Under the brief is a form to check answers. It says right or not right per line; a line with two fields is only right as a whole. Questions without a single right answer are not in it.
+- The form and its answers are in =scenarios/<name>/answers.json= (=lab.brief.answers=, format in =tools/answer_check.py=). List every spelling that counts for each field, name and address both. In a scenario that differs per run, the answers come from =answers= in =gen.py= instead. Without that file there is no form.
+- The answers are checked on the host and never sent to the browser. What a player types is not logged, and only kept in their own browser. After ten quick checks it allows one every six seconds.
+- =answers.json= is a spoiler, like the README and =gen.py=. All of them are in the Nix store, which every account on the host can read. That is why guests get no shell there. NixOS also gives every container the host's whole store, so the start of a guest container puts a store in its place with only what that container needs, and hides the Nix database and daemon (=storeView= in =modules/guest.nix=). This is not made for guests who are root in their container: root there is still root for the kernel. Give such a container its own users (=privateUsers=) first. Test, once =guests.nix= has an entry: =nix build path:.#checks.x86_64-linux.guest=.
+- Tests: =python3 tools/test_answer_check.py= (also checks the answers against the generated logs) and =nix build path:.#checks.x86_64-linux.brief=. The =lab-ctl= check covers new answers after a wipe.
+** Test your rules on practice labs
+With =lab.practice.enable= (=modules/platform/practice.nix=, on in =beaconing=, =mystery= and =win-lateral=) the brief page has a second form. It runs your rules on three random labs of the same scenario and shows what they catch, what they miss, and the false alarms. The labs have their own seeds: the run you play and the SIEM are not touched.
+- Pick your rule files (=.toml=, several at once), or type one query. Rules written for another scenario work too: =lab-bcn-proxy= becomes =lab-mys-proxy=, as long as the lab has a source of that kind. If not, the page says so.
+- Caught: at least half of the events in an alert belong to the attack. Buried: the attack is in the alert, but most of it is normal traffic. False alarm: no attack in it.
+- A missed attack is only a number until you open it under =Show what was missed=. It can be of a kind that is in your own run too, so that is a spoiler.
+- The first test after a boot makes the labs, which takes half a minute or more. =New practice labs= replaces them. Test the same rules on new labs before you trust them.
+- Limits: one test at a time, 40 seconds for one rule and 100 for all together (=ruleSeconds=, =seconds=), at most 400 MB of memory. A rule that hits one is reported; narrow it down before =| stats=, or let it run less often.
+- Rules are run with the SIEM's own backtest code. They are not saved on the host.
+- For a new scenario: label the attack's events in =gen.py= and describe the labels in =ATTACKS= (see =tools/lab_run.py=).
+- Tests: =tools/test_practice.py= with the Python of a mini-siem checkout (=~/projects/mini-siem/mini-siem/.venv/bin/python -B tools/test_practice.py=), and =nix build path:.#checks.x86_64-linux.practice=.
+** The mystery lab
+=lab-blue1-mystery= picks its attacks at random as well: zero to six out of sixteen techniques, among harmless things that look like them. The brief does not say what or how many. Use it to hunt without knowing what to look for, or to see where a set of rules has gaps. =Wipe= gives another one. To add a technique, see its README (spoilers).
+** The admin page
+=http://<host's Tailscale name>:8080=, for the administrator only (=modules/platform/ctl.nix=). Set its password on the host with =sudo lab-ctl-passwd=.
+- =Stop lab= stops the SIEM, the lab's containers and the replay, and keeps all data. It stays off after a reboot and a rebuild, until =Start lab=. Each scenario has its own setting: another scenario still starts when you switch to it, and a stopped one is still stopped when you switch back.
+- Stopping does not pause the scenario's clock. Events that fell due in the meantime are sent at once after =Start lab=, with their original times.
+- The =Replay= line shows how far the generated logs are: loading the history, live (with the time it ends), finished, stopped or failed. Finished means every event is in the SIEM; in =hybrid= mode that is when the live phase ends, 50 minutes after the start by default.
+- =Wipe= deletes the data of one scenario. The current lab then starts from the beginning, unless you tick =Leave stopped= or it was already stopped.
+- Without the page: a stopped lab is an empty file =/persist/lab/stopped/<scenario>=. Delete it and start the units, or reboot.
+- Test in a virtual machine, with a reboot: =nix build path:.#checks.x86_64-linux.lab-ctl=.
+** Automatic cleanup
+Once a week, =lab-blue1= and the laptop remove old NixOS generations and then everything in the Nix store that nothing uses any more (=modules/cleanup.nix=, the =nix-gc= timer). A run missed while the machine was off is made up for after boot.
+- What stays: the 10 newest generations (=cleanup.keep=), the one that is running, the default of the boot menu, and on a lab host the newest one of every scenario. The boot menu is updated to match.
+- Lab data under =/persist= is not touched, so a run that is going on carries on.
+- On =lab-blue1= the store also keeps what the systems are built with (=keep-outputs=) and the flake's inputs. A scenario that was used before can therefore still be switched to without internet.
+- It skips a run while a scenario switch or =nixos-rebuild= is busy.
+- See what would go, without removing anything: =prune-generations --dry-run=. Clean up now: =sudo systemctl start nix-gc=. What it did: =journalctl -u nix-gc=.
+- To keep one build out of it: =nix build --out-link <path>=. It stays as long as that link exists.
+- Test in a virtual machine: =nix build path:.#checks.x86_64-linux.cleanup=.
 
 * 14. Admin page and guest portal
 Both listen on all addresses, but the firewall opens their ports on =tailscale0= only: not on the LAN and not on =br-lab=. Both are plain HTTP, because Tailscale already encrypts.
@@ -290,7 +332,8 @@ ctf nmap --version                          # or run one tool
 =room= (=pkgs/room.sh=) keeps the target and the VPN of the room you are in and runs the usual steps with them. Its state is one file in =~/.local/state/room=, so every terminal and the Emacs menu share it. =room help= lists everything.
 #+begin_src sh
 room new k2                                 # folder ~/rooms/k2, or give one as second argument
-room vpn up ~/Downloads/<file>.ovpn         # TryHackMe or Hack The Box; later just: room vpn up
+room platform htb                           # thm, htb or academy: each remembers its own VPN file
+room vpn up ~/Downloads/<file>.ovpn         # later just: room vpn up
 room target 10.10.1.2 k2.thm                # then: room hosts add
 room scan                                   # nmap, saved in the room folder
 room listen                                 # Penelope on the VPN address, port 4444
@@ -299,20 +342,34 @@ room                                        # shows room, target and VPN
 - The VPN runs as the service =room-vpn= (log: =journalctl -u room-vpn=) and always uses =tun0=, because the firewall opens ports there only. The room cannot change the default route or DNS, and scripts in the =.ovpn= file do not run.
 - =room serve= shares only the =www= folder of the room: other players can reach that address.
 - Extra tools for one room: =room tools= (=e= in the Emacs menu) puts =shell/flake.nix= in the room's folder. Add packages to the list in it; an example for a tool from GitHub is included. =room shell= then has them next to the CTF tools. =flake.lock= pins the versions at the first start; =room tools update= moves them. The file builds on the CTF shell in the public repo, so tools that are only in the local =pkgs/ctf-tools.nix= are missing until the next push. A room whose pinned CTF tools differ from the current ones downloads its own set, up to 11 GB; =nix-collect-garbage -d= frees the sets of earlier rooms.
-- In Emacs, =C-c p= opens the same actions as a menu (part of my Emacs settings, not in this repo). Notes are Denote files in =~/Org/pentest=.
+- HTB Academy also has targets on the internet: a public address with a port, such as =room target 94.237.1.2:31337=. They need no VPN, and =room scan= then scans only that port, because other players share the address. Targets in =10.129.x.x= do need the VPN.
+- In Emacs, =C-c p= opens the same actions as a menu, the Workbench, for the note you are working on (part of my Emacs settings, not in this repo). Notes are Denote files in =~/Org/pentest=.
 - Test with a real OpenVPN server in two VMs: =nix build .#checks.x86_64-linux.room=.
 
 =modules/roles/ctf.nix= opens TCP 80, 443, 445, 4444-4450, 8000 and 9001 on =tun0= only, for reverse shells and file transfers. =/etc/hosts= can be changed by hand too; the next rebuild or reboot resets it. Rooms and the lab both use 10.x addresses. Tailscale's routes win, so the lab stays reachable while the VPN is up; =room= warns when a target is not reached through the VPN.
+** Forensics and detection shell
+=dfir= opens a shell with the tools for an investigation (=pkgs/dfir-tools.nix=), from any folder, just like =ctf=. =room forensics= or =f= in the Emacs menu opens it in the note's folder. About 2 GB, of which much is already on a workstation.
+#+begin_src sh
+dfir                                              # opens the shell
+dfir vol -f memory.raw windows.pslist             # or run one tool
+dfir suricata -r traffic.pcap -S my.rules -l out  # out must exist; alerts are in out/fast.log
+dfir zeek -C -r traffic.pcap                      # writes its logs in the current folder
+dfir yara my.yar sample.bin                       # yr is its successor, YARA-X
+#+end_src
+- Also in it: Snort, tshark, Chainsaw, evtx_dump, RegRipper, Sleuth Kit, capa, FLOSS and oletools.
+- Suricata and Volatility need a small wrapper on NixOS (=pkgs/analysis-wrappers.nix=), in this shell and outside it. Suricata uses its standard settings unless you give =-c=. Volatility keeps the Windows symbols it downloads in =~/.cache/volatility3/symbols=.
+- KAPE and FTK Imager are for Windows only and are not here.
+- Volatility's license does not allow sharing it, so do not add this shell to the public Cachix cache.
 ** Emacs as window manager (EWM)
 =ewm= is the default desktop: it is selected again after every boot. If Emacs does not start, pick =Xfce Session= with the icon at the top right of the login screen. The USB stick and the VM start Xfce. EWM is a Wayland desktop that runs inside Emacs and uses the normal Emacs settings; windows of other programs are Emacs buffers. What this machine adds is in =modules/workstation/ewm.nix=, with the reason for each setting.
-- =Super+D= lists buffers, recent files and programs together (=a= and a space: programs only), =Super+P= opens the pentest menu (=C-c p=) from any window, =C-x b= switches, =C-x 2= and =C-x 3= split, =Super+F= is full screen, =S-Super+Space= makes a window float or not, =Super+L= locks. =C-x C-c= logs out. A full-screen program such as Burp at its first start gets all other keys: press =Super+F= first.
+- =Super+D= lists buffers, recent files and programs together (=a= and a space: programs only), =Super+Space= opens the main menu, =Super+P= the Workbench (=C-c p=) and =Super+N= the notes menu, all from any window (part of my Emacs settings, not in this repo), =C-x b= switches, =C-x 2= and =C-x 3= split, =Super+F= is full screen, =S-Super+Space= makes a window float or not, =Super+L= locks. =C-x C-c= logs out. A full-screen program such as Burp at its first start gets all other keys: press =Super+F= first.
 - Network: =Network= in the launcher, there is no tray. Clock and battery are in the mode line.
 - If Emacs hangs, other programs, the volume keys and the lock keep working, but switching windows waits for Emacs. If Emacs crashes, every program in the session is lost and the login screen comes back.
 - =Print Screen= takes a picture of the whole screen, =Shift+Print Screen= of an area picked with the mouse (=Esc= cancels). Both save to =~/Pictures= and copy. From a terminal: =grim -g "$(slurp)" file.png=; =import= does not work here.
 - Mode line: name and position on the left (a red dot means unsaved, =RO= read-only); on the right the number of errors, warnings and notes from the checker, the git branch, the mode, and in the active window the clock and battery. A narrow window leaves out the branch and the percentage. Minor modes are not shown: =C-h m= lists them. It is part of my Emacs settings, not in this repo; without it EWM uses Emacs' own.
 - The machine's name in its own color is at the left of the active mode line, and the lock screen has the same color. Set it with =workstation.color= in =hosts/<name>/default.nix=.
 - Switching workspaces: =Super+S= lists them by name with the one used last on top, so =Super+S= and =Return= goes back and forth. =Super= with the number row goes to the first to ninth, without =Shift= on a Belgian keyboard. =Super+Shift+Left/Right= goes to the next one, =Super+Shift+Up= shows them all, =Super+T= makes one and =Super+W= closes it.
-- Window setups: =Super+P=, then =L= for the lab (SIEM, lab note, terminal), =R= for the current CTF room (its page, its note, shell with the CTF tools) or =C= to code (the project's last file, Claude, terminal). Each has its own workspace, =C= one per project; choosing it again goes back to it. =C= offers the folders in =~/projects= and projects opened before. A new Claude first asks which session to continue; =C-g= skips Claude. The room page comes from the =URL= property in the note. The code is part of my Emacs settings, not in this repo.
+- Window setups: =Super+P=, then =L= for the lab (SIEM, lab note, terminal), =R= for the note you are working on (its page, the note, shell with the CTF tools; for a lab note the same as =L=) or =C= to code (the project's last file, Claude, terminal). Each has its own workspace, =C= one per project; choosing it again goes back to it, and choosing it inside that workspace puts its windows back. Choosing or starting a CTF, course or lab note with =r= opens its windows too. =C= offers the folders in =~/projects= and projects opened before. A new Claude first asks which session to continue; =C-g= skips Claude. The page comes from the =URL= property in the note. The code is part of my Emacs settings, not in this repo.
 - Two terminals to compare: =M-x vterm= and =M-x ghostel= (=C-x m= picks one or makes a new one).
 - The volume and brightness keys show a bar at the bottom: grey for volume, blue for the microphone, red for muted, yellow for brightness.
 - USB drives are mounted under =/run/media/$USER/= when they are plugged in, with a notification. Before unplugging: =udiskie-umount -a= unmounts all of them, or give one path.
@@ -358,6 +415,7 @@ An hour and 15 minutes before an agenda item starts, a notification appears. =Op
 The programs are in =modules/roles/blue.nix=. The settings are part of my Emacs settings, not in this repo. Emacs downloads the packages itself at its first start.
 - Sigma rules: opening or saving one runs =sigma check=. Problems are underlined and explained when the cursor is on them, =M-g f= lists them all. =sigma= does not say which line is wrong, so the marked place is a guess from the message. The very first check downloads the MITRE ATT&CK list and needs a network; after that a check takes under a second.
 - Nix files: =nixd= shows errors and completes packages and options, for this repo with the options of =ops-blue1-laptop=. Completion knows the state of the flake when nixd started; =M-x eglot-reconnect= reads it again.
+- Python, Go and Rust files: the grammars for highlighting and indentation are in =modules/workstation/grammars.nix=, the settings are part of my Emacs settings, not in this repo. =C-c k= opens the code menu. The language server, formatter and debugger come from the project's own =.envrc=; without one, those parts stay off.
 - Edit all hits of a search: =M-RET E= in =consult-ripgrep=, then =C-c C-p= to edit and =C-c C-e= to apply. The files stay unsaved so you can check them; =C-x s= saves.
 - Log files (=*.log=) open in logview, with filters. It recognizes plain =journalctl= output. It does not recognize =journalctl -o short-iso= or Suricata's =fast.log=; =C-c C-c= picks a format by hand.
 - HTTP requests: a heading with the tag =:verb:= in an Org file, for example =get http://127.0.0.1:8000/=. =C-c v C-s= sends it.
@@ -391,6 +449,14 @@ A workstation has its own SSH key, made on the machine itself (=ssh-keygen -t ed
 - Something lost by a reboot? =sudo old-root= mounts the previous =/= read-only at =/run/old-root=, until the next reboot.
 - Accounts come from the flake, so =passwd= does not last. Use =sudo change-password=.
 - Closing the lid suspends, and waking asks for the password. With an external monitor connected the lid is ignored. Xfce's own default only locks the screen; =modules/workstation/xfce/xfce4-power-manager.xml= changes that. The files in that directory are defaults: a setting changed in the desktop wins.
+*** Wake over Wi-Fi
+A magic packet to the laptop's Wi-Fi address wakes it from suspend, not from power-off. It has two parts:
+- =wifi.wake-on-wlan= in =hosts/ops-blue1/hardware/laptop.nix=. NetworkManager then stays connected during suspend, on every Wi-Fi network, which costs some battery.
+- The BIOS setting "Wake on WLAN", off by default. It is not part of the flake. Switch it on once, then restart:
+#+begin_src sh
+echo Enable | sudo tee "/sys/class/firmware-attributes/hp-bioscfg/attributes/Wake on WLAN/current_value"
+#+end_src
+The sender has to be awake and on the same network. Tested on 2026-12-25 with the lid open and the charger connected: the laptop resumed within seconds of the first packet from the lab host. Not tested: lid closed, on battery, after hours of sleep.
 *** Packages built by GitHub
 After every push to the public repo, =.github/workflows/laptop.yml= builds the laptop system and uploads both Emacs builds (EWM and the terminals) to the public cache =gregory-homelab.cachix.org=. The laptop downloads them from there instead of compiling them.
 - This only helps for what has been pushed. After updating EWM, its patch or nixpkgs: push, wait until the run has passed, then switch.
@@ -422,10 +488,10 @@ Choose a disk passphrase that types the same on a QWERTY and an AZERTY keyboard.
 - Not tested: battery life.
 
 * 16. Backup
-=tools/lab-backup.sh= writes an encrypted restic backup to a USB drive, checks it and does a test restore. The paths in =sources= are examples from my laptop: adjust them first.
+=pkgs/lab-backup-restic.sh= writes an encrypted restic backup to a USB drive, checks it and does a test restore. The paths in =sources= are examples from my laptop: adjust them first.
 #+begin_src sh
-tools/lab-backup.sh                  # this laptop
-tools/lab-backup.sh admin@<lab-ip>   # the same, plus /persist from the lab host
+pkgs/lab-backup-restic.sh                  # this laptop
+pkgs/lab-backup-restic.sh admin@<lab-ip>   # the same, plus /persist from the lab host
 #+end_src
 The passphrase is asked for at the start and never written to disk. =LAB_BACKUP_REPO= sets another location; NixOS mounts USB drives under =/run/media/$USER/= instead of the default =/media/$USER/=. After an install, restore the files with =restic -r <repo> restore --tag laptop latest:$HOME --target $HOME=.
 

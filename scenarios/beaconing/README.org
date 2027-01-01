@@ -4,6 +4,8 @@
 * Summary
 Twelve workstations browse the web through a proxy. Four are infected with implants that call home, each stealthier than the last, hidden among legitimate software that is just as periodic. There are no victim containers: the logs are generated, so the only thing running is the SIEM. The goal is to find all four, say how you know, and see which of your detections each one defeats.
 
+The attack differs per run: workstations, domains, addresses, file names, intervals and start times. Everything specific below is about the reference run, seed 1. The techniques, the brief and the shape of the hunting queries hold for every run; =sudo lab-replay-key= shows the details of yours.
+
 * Layout (exists only in the logs)
 | What          | Address       | Role                                   |
 |---------------+---------------+----------------------------------------|
@@ -31,7 +33,7 @@ Notes on how it behaves like a real network:
 1. Switch the host: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-blue1-beaconing=
 2. Web interface: =http://10.77.0.40:5000= (Tailscale route) or the guest tunnel, with a SIEM account from =lab-siem-user=.
 3. Reference detector, admin only: =lab-beacon-detect= (timing analysis on the proxy log). Try writing your own first.
-4. Settings in =default.nix=: =mode= (=hybrid=, =bulk=, =live=), =speed=, =seed= (a different seed gives different noise).
+4. Settings in =default.nix=: =mode= (=hybrid=, =bulk=, =live=), =speed=, =seed= (=null=: a new attack after each wipe; =1=: the run below).
 
 Useful searches (syntax: the SIEM's =docs/query-syntax.md=; text matches ignore case):
 - =data.host = "gw.acme-rmm.example"=
@@ -50,8 +52,8 @@ Questions to answer:
 4. What can the proxy not show, and which other source covers the gap?
 5. What would you allowlist, and what does that allowlist risk?
 
-* Answer key (spoilers)
-The host command =sudo lab-replay-key= prints the full key. Summary:
+* Answer key of the reference run (spoilers)
+The host command =sudo lab-replay-key= prints the full key of the current run. Summary for seed 1:
 | Tier | Host   | Rhythm                          | Hides by                                                                  | Visible in                          |
 |------+--------+---------------------------------+---------------------------------------------------------------------------+-------------------------------------|
 | 1    | WS-103 | 30 s exact                      | nothing: MSIE 7 user agent, young domain, constant 24-byte reply          | proxy, DNS (TTL 60), Sysmon 1 and 3 |
@@ -67,6 +69,7 @@ Hunting queries that work in the SIEM itself (tested on this data):
 - =source = "lab-bcn-flow" and data.src in 10.30.1.0/24 and not data.dst in 10.0.0.0/8 | stats count, sum(data.bytes_in) as bytes_in by data.src, data.dst= finds tier 4: WS-111 to 203.0.113.77, with the 182 KB second stage inside the received bytes.
 - =source = "lab-bcn-dns" and data.qtype = "TXT" | stats count, min(timestamp) as first, max(timestamp) as last by data.client= shows the DNS tunnel from the same host.
 These queries use rarity, not timing, which is why they find tier 3 where the timing detector fails. The weakness: a beacon on a popular destination (shared by many clients) would hide.
+- In seed 1 a legitimate CDN name (=d2k8x7p0q1zt.cloudfront.net=) resolves to tier 1's address, 198.51.100.23, by accident. Search by domain there. Other seeds avoid this.
 
 Expected results of the reference detector: it flags tier 1 and tier 2 and all the legitimate pollers (28 pairs), and it misses tier 3 (CV about 0.8) and tier 4 (not in the proxy log at all).
 

@@ -49,17 +49,7 @@ in
   # runs the usual steps; the Emacs menu is a front end for it.
   environment.systemPackages = [
     pkgs.openvpn
-    # `ctf` opens the tool shell from any folder, `ctf <command>` runs one tool in it.
-    # The profile keeps the downloaded tools (11 GB) out of Nix's garbage collection.
-    (pkgs.writeShellApplication {
-      name = "ctf";
-      text = ''
-        [ $# -gt 0 ] || set -- zsh
-        profile=''${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles/ctf
-        mkdir -p "$(dirname "$profile")"
-        exec nix develop "path:$HOME/projects/homelab#ctf" --profile "$profile" -c "$@"
-      '';
-    })
+    (pkgs.callPackage ../../pkgs/tool-shell.nix { } "ctf")
     (pkgs.callPackage ../../pkgs/room.nix { })
     firefox-ctf
     (pkgs.makeDesktopItem {

@@ -1,5 +1,5 @@
 # `room`: target, VPN, scan, listener, notes folder and screenshots for one CTF room.
-# Run `room help`. Needs the `ctf` command (modules/roles/ctf.nix) for the tools.
+# Run `room help`. Needs the `ctf` and `dfir` commands (pkgs/tool-shell.nix) for the tools.
 { writeShellApplication, coreutils, gnugrep, grim, iproute2, jq, maim, openvpn, python3, slurp, xdg-utils }:
 writeShellApplication {
   name = "room";

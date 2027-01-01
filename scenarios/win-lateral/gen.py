@@ -1,13 +1,19 @@
 """Log generator for scenario win-lateral (see README.org, which holds the spoilers).
 
 A small Windows domain (corp.lab): one DC, one file server, five workstations.
-History: a normal working day. Live phase: password spray from WS03, a service-based
-remote execution on the file server, credential dumping, then a domain admin logon
-and a new privileged account on the DC. Background activity keeps going throughout.
+History: a normal working day. Live phase: password spray from a workstation, remote
+execution on the file server, credential dumping, then a domain admin logon and a change
+on the DC. Background activity keeps going throughout.
 
-Pure functions of the random generator: the same seed gives the same logs.
+The steps are the same for every seed. What differs (details): the workstation it starts
+from, the accounts, how the code gets on the file server, the dump, the change on the DC, and
+the times. REFERENCE is seed 1, the run from before there were seeds; its logs never change.
+The same seed always gives the same logs. An event of the attack has its step under "attack",
+next to "data", so the SIEM never gets it.
 Event IDs are strings, so the SIEM query is  data.EventID = "4625".
 """
+import random
+from dataclasses import dataclass
 
 DOMAIN = "corp.lab"
 NB = "CORP"
@@ -49,16 +55,99 @@ ADMIN_CMDS = [  # what the real IT admin does on the DC from WS05 (benign decoys
 ]
 
 
+# The attack labels, for a player who asks what a rule missed (tools/practice.py).
+ATTACKS = {
+    "step1": "Password spray against the domain controller (T1110.003)",
+    "step2": "Remote execution on the file server (T1021, with T1569.002, T1053.005 or T1047)",
+    "step3": "Credentials read from lsass on the file server (T1003.001)",
+    "step4": "The stolen admin account used from the file server (T1078.002)",
+    "step5": "A way back in on the domain controller (T1136.002, T1098.007 or T1543.003)",
+}
+
+
+@dataclass(frozen=True)
+class Details:
+    """What differs between runs. Times are seconds into the live phase."""
+    foothold: str  # the workstation the attacker works from
+    account: str  # falls to the password spray
+    method: str  # service, task, wmi or winrm
+    dump: str  # comsvcs, procdump or direct
+    admin: str  # the domain admin whose credentials are stolen
+    admin2: tuple  # (workstation, account) of a second real admin, or None
+    change: str  # account, member or service
+    name: str  # the account or service of that change
+    order: tuple  # the accounts the spray tries
+    pace: float  # seconds between two tries
+    starts: tuple  # of the five steps
+
+
+REFERENCE = Details(
+    foothold="WS03", account="svc-backup", method="service", dump="comsvcs", admin="adm-jreyes", admin2=None,
+    change="account", name="svc-sync", order=tuple(ALL_ACCOUNTS), pace=38, starts=(300.0, 1200.0, 1680.0, 2400.0, 2760.0))
+
+
+def details(seed):
+    """The details of the run with this seed, from a random generator of its own."""
+    if seed == 1:
+        return REFERENCE
+    rng = random.Random(f"win-lateral:{seed}")
+    # WS05 belongs to an admin already, so three other workstations are left for the attacker.
+    admin_ws, foothold, *others = rng.sample(["WS01", "WS02", "WS03", "WS04"], 4)
+    admin2 = (admin_ws, "adm-" + WS_USER[admin_ws])
+    order = ALL_ACCOUNTS + [admin2[1]]
+    if rng.random() < 0.5:
+        rng.shuffle(order)
+    else:
+        order.sort()
+    pace = rng.uniform(15, 50)
+    t1 = rng.uniform(180, 480)
+    t2 = t1 + len(order) * pace * 1.2 + rng.uniform(60, 400)
+    t3 = t2 + rng.uniform(120, 600)
+    t4 = t3 + rng.uniform(120, 500)
+    t5 = t4 + rng.uniform(90, 300)
+    change = rng.choice(["account", "member", "service"])
+    name = rng.choice({
+        "account": ["svc-sync", "svc-sql", "svc-monitor", "helpdesk2", "svc-scan", "adm-temp", "svc-update"],
+        # Accounts that otherwise do nothing in these logs.
+        "member": ["dpeeters", "eclaes", "fjanssen", "tvermeer", "svc-print"],
+        "service": ["WinHealthSvc", "NetSyncSvc", "TimeCheckSvc", "DiagHubSvc", "PrintCacheSvc", "CertRenewSvc"],
+    }[change])
+    return Details(
+        foothold=foothold,
+        # All of them log on to the file server on a normal day, but from their own machine.
+        account=rng.choice(["svc-backup", *(WS_USER[ws] for ws in others)]),
+        method=rng.choice(["service", "task", "wmi", "winrm"]), dump=rng.choice(["comsvcs", "procdump", "direct"]),
+        admin=rng.choice(["adm-jreyes", admin2[1]]), admin2=admin2, change=change, name=name,
+        order=tuple(order), pace=pace, starts=(t1, t2, t3, t4, t5))
+
+
+def answers(d):
+    """The right rows for each check in answers.json, in that order. Every spelling that counts."""
+    def account(user):
+        return [user, f"{NB}\\{user}", f"{user}@{DOMAIN}"]
+    method = {"service": [["New service"], ["7045"]], "task": [["Scheduled task"], ["4698"]],
+              "wmi": [["WMI"], ["4688", "1"]], "winrm": [["WinRM"], ["4688", "1"]]}[d.method]
+    member = ["Added an account to a group"]
+    names = account(d.name) + [f"CN={d.name}"]
+    group = ["Domain Admins", f"{NB}\\Domain Admins"]
+    change = {"account": [[["Created an account"], names], [member, names + group]],
+              "member": [[member, names + group]],
+              "service": [[["Installed a service"], [d.name, f"{d.name}.exe"]]]}[d.change]
+    return [[[account(d.account), [d.foothold, f"{d.foothold}.{DOMAIN}", IP[d.foothold]]]],
+            [method], [[account(d.admin)]], change]
+
+
 class Log:
     """Collects events and builds them in the shape of the Windows channels."""
 
     def __init__(self):
         self.events = []
+        self.label = None  # the attack's step, for what is added next
 
     def add(self, t, source, channel, comp, eid, **fields):
         data = {"EventID": str(eid), "Channel": channel, "Computer": f"{comp}.{DOMAIN}"}
         data.update(fields)
-        self.events.append({"t": t, "source": source, "data": data})
+        self.events.append({"t": t, "source": source, "data": data} | ({"attack": self.label} if self.label else {}))
 
     def sec(self, t, comp, eid, **f):
         self.add(t, SECURITY, "Security", comp, eid, **f)
@@ -123,89 +212,117 @@ def baseline(rng, log, start, end):
     for t in times(rng, start, end, 3600):
         log.logon(t, FS, "svc-backup", 3, IP["BACKUP01"], pkg="NTLM")
     # IT admin: adm-jreyes works on the DC from WS05 (jreyes's own workstation).
+    admin_work(rng, log, start, end, "adm-jreyes", "WS05")
+
+
+def admin_work(rng, log, start, end, admin, ws):
     for t in times(rng, start, end, 2400):
-        log.logon(t, DC, "adm-jreyes", 3, IP["WS05"], pkg="Kerberos")
-        log.sec(t + 0.1, DC, 4672, SubjectUserName="adm-jreyes",
+        log.logon(t, DC, admin, 3, IP[ws], pkg="Kerberos")
+        log.sec(t + 0.1, DC, 4672, SubjectUserName=admin,
                 PrivilegeList="SeSecurityPrivilege SeBackupPrivilege SeRestorePrivilege")
         image, cmd = rng.choice(ADMIN_CMDS)
-        log.proc(t + rng.uniform(5, 60), DC, "adm-jreyes", image, cmd, SYS32 + "cmd.exe")
+        log.proc(t + rng.uniform(5, 60), DC, admin, image, cmd, SYS32 + "cmd.exe")
 
 
-def attack(rng, log, live):
+def attack(rng, log, d):
     """Returns the key's phase list. Offsets are seconds into the live phase."""
-    attacker = IP["WS03"]
+    attacker = IP[d.foothold]
     phases = []
 
-    # 1. Password spray from WS03 against the DC: one try per account, alphabetical.
-    t = 300.0
-    for user in ALL_ACCOUNTS:
-        if user == "svc-backup":
+    def phase(number, name, attack_id, what):
+        phases.append({"offset_s": round(d.starts[number - 1]), "name": name, "attack_id": attack_id, "what": what})
+
+    # 1. Password spray against the DC: one try per account.
+    log.label = "step1"
+    t = d.starts[0]
+    for user in d.order:
+        if user == d.account:
             log.logon(t, DC, user, 3, attacker, pkg="NTLM")
         else:
             log.failed(t, DC, user, 3, attacker)
-        t += 38 + rng.uniform(-4, 4)
-    phases.append({"offset_s": 300, "name": "password spray",
-                   "attack_id": "T1110.003",
-                   "what": "WS03 (10.20.0.33) tries one password per account on DC01, in "
-                           "alphabetical order, about every 38 s; svc-backup succeeds."})
+        t += d.pace + rng.uniform(-4, 4)
+    phase(1, "password spray", "T1110.003",
+          f"{d.foothold} ({attacker}) tries one password per account on DC01, about every "
+          f"{d.pace:.0f} s; {d.account} succeeds.")
 
-    # 2. Remote execution on FS01 through a new service named at random.
-    t = 1200.0
+    # 2. Remote execution on FS01, with a name made at random.
+    log.label = "step2"
+    t = d.starts[1]
     name = "".join(rng.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(8))
     exe = f"C:\\Windows\\{name}.exe"
-    log.sysmon(t - 0.5, "WS03", 3, Image="System", SourceIp=attacker, DestinationIp=IP[FS],
-               DestinationPort="445")
-    log.logon(t, FS, "svc-backup", 3, attacker, pkg="NTLM")
-    log.sec(t + 0.3, FS, 5140, SubjectUserName="svc-backup", ShareName="\\\\*\\ADMIN$",
-            IpAddress=attacker)
-    log.system(t + 1.0, FS, 7045, ServiceName=name, ServiceFileName=f"%SystemRoot%\\{name}.exe",
-               ServiceType="user mode service", StartType="demand start", AccountName="LocalSystem")
-    log.proc(t + 2.0, FS, "SYSTEM", exe, exe, SYS32 + "services.exe")
-    log.proc(t + 4.0, FS, "SYSTEM", SYS32 + "cmd.exe", "cmd.exe /c whoami /all", exe)
-    phases.append({"offset_s": 1200, "name": "remote execution via service",
-                   "attack_id": "T1021.002 / T1569.002",
-                   "what": f"svc-backup logs on to FS01 from WS03 (its job normally runs from "
-                           f"BACKUP01), touches ADMIN$, installs service '{name}' (event 7045) "
-                           f"and runs commands as SYSTEM."})
+    who, parent = "SYSTEM", exe  # who the attacker's commands run as, and below which program
+    port = {"service": "445", "task": "445", "wmi": "135", "winrm": "5985"}[d.method]
+    log.sysmon(t - 0.5, d.foothold, 3, Image="System" if port == "445" else SYS32 + "WindowsPowerShell\\v1.0\\powershell.exe",
+               SourceIp=attacker, DestinationIp=IP[FS], DestinationPort=port)
+    log.logon(t, FS, d.account, 3, attacker, pkg="NTLM")
+    if port == "445":
+        log.sec(t + 0.3, FS, 5140, SubjectUserName=d.account, ShareName="\\\\*\\ADMIN$", IpAddress=attacker)
+    if d.method == "service":
+        log.system(t + 1.0, FS, 7045, ServiceName=name, ServiceFileName=f"%SystemRoot%\\{name}.exe",
+                   ServiceType="user mode service", StartType="demand start", AccountName="LocalSystem")
+        log.proc(t + 2.0, FS, "SYSTEM", exe, exe, SYS32 + "services.exe")
+        how = f"installs service '{name}' (event 7045) and runs commands as SYSTEM"
+    elif d.method == "task":
+        log.sec(t + 1.0, FS, 4698, SubjectUserName=d.account, TaskName="\\" + name, TaskContent=exe)
+        log.proc(t + 2.0, FS, "SYSTEM", exe, exe, SYS32 + "svchost.exe")
+        how = f"makes the scheduled task '{name}' (event 4698) and runs commands as SYSTEM"
+    else:
+        who = d.account
+        parent = SYS32 + ("wbem\\WmiPrvSE.exe" if d.method == "wmi" else "wsmprovhost.exe")
+        how = f"runs commands as {who} through {'WMI' if d.method == 'wmi' else 'WinRM'} (below {parent.split(chr(92))[-1]})"
+    log.proc(t + 4.0, FS, who, SYS32 + "cmd.exe", "cmd.exe /c whoami /all", parent)
+    phase(2, "remote execution", {"service": "T1021.002 / T1569.002", "task": "T1021.002 / T1053.005",
+                                  "wmi": "T1047", "winrm": "T1021.006"}[d.method],
+          f"{d.account} logs on to FS01 from {d.foothold} (normally from its own machine), and {how}.")
 
     # 3. Credential dumping from lsass.
-    t = 1680.0
-    dump = (SYS32 + "rundll32.exe", "rundll32.exe C:\\Windows\\System32\\comsvcs.dll, "
-            "MiniDump 704 C:\\Windows\\Temp\\d.dmp full")
-    log.proc(t, FS, "SYSTEM", dump[0], dump[1], SYS32 + "cmd.exe")
-    log.sysmon(t + 0.4, FS, 10, SourceImage=dump[0], TargetImage="C:\\Windows\\System32\\lsass.exe",
-               GrantedAccess="0x1fffff")
-    log.sysmon(t + 1.2, FS, 11, Image=dump[0], TargetFilename="C:\\Windows\\Temp\\d.dmp")
-    phases.append({"offset_s": 1680, "name": "credential dumping",
-                   "attack_id": "T1003.001",
-                   "what": "rundll32 loads comsvcs.dll MiniDump against lsass on FS01 "
-                           "(Sysmon 10 shows the lsass access, Sysmon 11 the dump file)."})
+    log.label = "step3"
+    t = d.starts[2]
+    image, cmd, access, dumped = {
+        "comsvcs": (SYS32 + "rundll32.exe", "rundll32.exe C:\\Windows\\System32\\comsvcs.dll, "
+                    "MiniDump 704 C:\\Windows\\Temp\\d.dmp full", "0x1fffff", "C:\\Windows\\Temp\\d.dmp"),
+        "procdump": ("C:\\Windows\\Temp\\pd64.exe", "pd64.exe -accepteula -ma lsass.exe C:\\Windows\\Temp\\report.dmp",
+                     "0x1fffff", "C:\\Windows\\Temp\\report.dmp"),
+        "direct": (f"C:\\Windows\\Temp\\{name[:4]}.exe", f"{name[:4]}.exe", "0x1010", None),
+    }[d.dump]
+    log.proc(t, FS, who, image, cmd, SYS32 + "cmd.exe")
+    log.sysmon(t + 0.4, FS, 10, SourceImage=image, TargetImage="C:\\Windows\\System32\\lsass.exe",
+               GrantedAccess=access)
+    if dumped:
+        log.sysmon(t + 1.2, FS, 11, Image=image, TargetFilename=dumped)
+    phase(3, "credential dumping", "T1003.001",
+          f"{image.split(chr(92))[-1]} reads lsass on FS01 (Sysmon 10, access {access}"
+          + (f"; Sysmon 11 shows the dump file {dumped})." if dumped else "; no dump file)."))
 
     # 4. The stolen domain admin logs on to the DC from the file server and looks around.
-    t = 2400.0
-    log.logon(t, DC, "adm-jreyes", 3, IP[FS], pkg="NTLM")
-    log.sec(t + 0.1, DC, 4672, SubjectUserName="adm-jreyes",
+    log.label = "step4"
+    t = d.starts[3]
+    log.logon(t, DC, d.admin, 3, IP[FS], pkg="NTLM")
+    log.sec(t + 0.1, DC, 4672, SubjectUserName=d.admin,
             PrivilegeList="SeSecurityPrivilege SeBackupPrivilege SeRestorePrivilege")
-    log.proc(t + 20, DC, "adm-jreyes", SYS32 + "net.exe", 'net.exe group "Domain Admins" /domain',
-             SYS32 + "cmd.exe")
-    log.proc(t + 35, DC, "adm-jreyes", SYS32 + "nltest.exe", "nltest.exe /dclist:corp.lab",
-             SYS32 + "cmd.exe")
-    phases.append({"offset_s": 2400, "name": "domain admin from an unusual host",
-                   "attack_id": "T1078.002 / T1087.002",
-                   "what": "adm-jreyes logs on to DC01 from FS01 (normally only from WS05). "
-                           "The same net group command is routine from WS05, so the source "
-                           "host is what separates it."})
+    log.proc(t + 20, DC, d.admin, SYS32 + "net.exe", 'net.exe group "Domain Admins" /domain', SYS32 + "cmd.exe")
+    log.proc(t + 35, DC, d.admin, SYS32 + "nltest.exe", "nltest.exe /dclist:corp.lab", SYS32 + "cmd.exe")
+    phase(4, "domain admin from an unusual host", "T1078.002 / T1087.002",
+          f"{d.admin} logs on to DC01 from FS01 (normally only from the admin's own workstation). The same net "
+          "group command is routine from there, so the source host is what separates it.")
 
-    # 5. Persistence: a new domain admin.
-    t = 2760.0
-    log.sec(t, DC, 4720, SubjectUserName="adm-jreyes", TargetUserName="svc-sync")
-    log.sec(t + 3, DC, 4724, SubjectUserName="adm-jreyes", TargetUserName="svc-sync")
-    log.sec(t + 6, DC, 4728, SubjectUserName="adm-jreyes", MemberName="CN=svc-sync",
-            TargetUserName="Domain Admins")
-    phases.append({"offset_s": 2760, "name": "new privileged account",
-                   "attack_id": "T1136.002",
-                   "what": "svc-sync is created and added to Domain Admins by adm-jreyes "
-                           "(4720, 4724, 4728)."})
+    # 5. Persistence on the DC.
+    log.label = "step5"
+    t = d.starts[4]
+    if d.change == "service":
+        log.system(t, DC, 7045, ServiceName=d.name, ServiceFileName=f"C:\\ProgramData\\{d.name}.exe",
+                   ServiceType="user mode service", StartType="auto start", AccountName="LocalSystem")
+        phase(5, "new service on the DC", "T1543.003",
+              f"The service {d.name} is installed on DC01 and starts with the machine (7045).")
+    else:
+        if d.change == "account":
+            log.sec(t, DC, 4720, SubjectUserName=d.admin, TargetUserName=d.name)
+            log.sec(t + 3, DC, 4724, SubjectUserName=d.admin, TargetUserName=d.name)
+        log.sec(t + 6, DC, 4728, SubjectUserName=d.admin, MemberName=f"CN={d.name}", TargetUserName="Domain Admins")
+        phase(5, "new domain admin", "T1136.002" if d.change == "account" else "T1098.007",
+              f"{d.name} is {'created and ' if d.change == 'account' else ''}added to Domain Admins by {d.admin} "
+              f"({'4720, 4724, ' if d.change == 'account' else ''}4728).")
+    log.label = None
     return phases
 
 
@@ -216,31 +333,60 @@ def benign_extras(log, start):
                ServiceType="user mode service", StartType="auto start", AccountName="LocalSystem")
 
 
-def generate(rng, history_s, live_s):
+def lookalikes(rng, log, start, end, d):
+    """Harmless, but close to what the attack can do, so no event ID is an answer by itself."""
+    admin_work(rng, log, start, end, d.admin2[1], d.admin2[0])
+    t = rng.uniform(start + 600, -600)  # the backup agent makes its task
+    log.sec(t, FS, 4698, SubjectUserName="svc-backup", TaskName="\\BackupAgent\\Verify",
+            TaskContent="C:\\Program Files\\BackupAgent\\agent.exe")
+    for t in times(rng, start, end, 7200):  # inventory over WMI
+        log.proc(t, FS, "SYSTEM", SYS32 + "cmd.exe", "cmd.exe /c ver", SYS32 + "wbem\\WmiPrvSE.exe")
+    for t in times(rng, start, end, 9000):  # an admin at work on the file server
+        log.logon(t, FS, "adm-jreyes", 3, IP["WS05"])
+        log.proc(t + 3, FS, "adm-jreyes", SYS32 + "WindowsPowerShell\\v1.0\\powershell.exe",
+                 "powershell.exe Get-SmbShare", SYS32 + "wsmprovhost.exe")
+    for t in times(rng, start, end, 3600):  # the virus scanner looks at lsass too
+        log.sysmon(t, rng.choice([FS, DC]), 10, SourceImage="C:\\Program Files\\Windows Defender\\MsMpEng.exe",
+                   TargetImage="C:\\Windows\\System32\\lsass.exe", GrantedAccess="0x1010")
+    t = rng.uniform(start + 600, -600)  # a new colleague
+    for i, eid in enumerate((4720, 4724)):
+        log.sec(t + 4 * i, DC, eid, SubjectUserName="adm-jreyes", TargetUserName="lmaes")
+    log.sec(t + 9, DC, 4728, SubjectUserName="adm-jreyes", MemberName="CN=lmaes", TargetUserName="Sales")
+
+
+def generate(rng, history_s, live_s, d=REFERENCE):
     log = Log()
     start = -float(history_s)
     baseline(rng, log, start, float(live_s))
     benign_extras(log, start)
-    phases = attack(rng, log, live_s)
+    phases = attack(rng, log, d)
+    if d.admin2:
+        lookalikes(rng, log, start, float(live_s), d)
     key = {
         "scenario": "win-lateral",
         "note": "offset_s is seconds into the live phase at speed 1; divide by the replay speed.",
         "hosts": IP,
-        "attacker_foothold": "WS03 (10.20.0.33), user mdekker",
+        "attacker_foothold": f"{d.foothold} ({IP[d.foothold]}), user {WS_USER[d.foothold]}",
         "phases": phases,
         "benign_lookalikes": [
             "svc-backup logs on to FS01 every hour from BACKUP01 (10.20.0.50)",
             "adm-jreyes logs on to DC01 from WS05 and runs net group 'Domain Admins' there",
             "BackupAgentSvc service install (7045) on FS01 in the history",
             "single failed logon followed by a success for every user (typos)",
-        ],
+        ] + ([
+            f"{d.admin2[1]} does the same admin work from {d.admin2[0]}",
+            "the backup agent makes a scheduled task on FS01 (4698), inventory runs cmd through WMI there",
+            "adm-jreyes uses WinRM on FS01 from WS05",
+            "the virus scanner opens lsass (Sysmon 10, 0x1010)",
+            "adm-jreyes creates lmaes and adds the account to Sales",
+        ] if d.admin2 else []),
         "useful_detections": [
             "4625 from one source against many different accounts in a few minutes",
-            "4624 type 3 for a service account from a host that is not its usual one",
-            "7045 with a random service name, followed by cmd as SYSTEM",
-            "Sysmon 10 with TargetImage lsass.exe, or comsvcs.dll MiniDump on a command line",
+            "4624 type 3 for an account from a host that is not its usual one",
+            "a service (7045) or task (4698) with a random name, or cmd below WmiPrvSE or wsmprovhost",
+            "Sysmon 10 with TargetImage lsass.exe from a program that is not the virus scanner",
             "adm-* account logon on the DC from a server instead of an admin workstation",
-            "4720 then 4728 to Domain Admins by the same account within seconds",
+            "4728 to Domain Admins, or a new service on the DC",
         ],
     }
     return log.events, key

@@ -1,0 +1,37 @@
+{
+  "note": "The form on the brief. The answers differ per run: answers() in gen.py.",
+  "unchecked": "Question 5 and the detections have no single right answer, so they are not checked here.",
+  "checks": [
+    {
+      "prompt": "1. The account that was compromised first, and from where",
+      "rows": 1,
+      "fields": [
+        { "label": "Account", "placeholder": "account name" },
+        { "label": "From", "placeholder": "host name or address" }
+      ]
+    },
+    {
+      "prompt": "2. How the attacker got code running on FS01",
+      "rows": 1,
+      "fields": [
+        { "label": "Method", "options": ["New service", "Remote Desktop", "Scheduled task", "WinRM", "WMI"] },
+        { "label": "Event ID that shows it", "placeholder": "number" }
+      ]
+    },
+    {
+      "prompt": "3. Whose credentials were stolen",
+      "rows": 1,
+      "fields": [
+        { "label": "Account", "placeholder": "account name" }
+      ]
+    },
+    {
+      "prompt": "4. What the attacker changed on the domain controller",
+      "rows": 1,
+      "fields": [
+        { "label": "Change", "options": ["Added an account to a group", "Changed a group policy", "Cleared the security log", "Created an account", "Installed a service"] },
+        { "label": "Name of what was changed", "placeholder": "as in the logs" }
+      ]
+    }
+  ]
+}

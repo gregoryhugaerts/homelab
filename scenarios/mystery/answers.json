@@ -1,0 +1,30 @@
+{
+  "note": "The form on the brief. The answers differ per run: answers() in gen.py.",
+  "unchecked": "A technique can have more than one id that fits. The usual ones are right, with or without the part after the dot.",
+  "checks": [
+    {
+      "prompt": "1. The attacks you found",
+      "rows": 6,
+      "fields": [
+        {
+          "label": "Workstation behind it",
+          "placeholder": "name or address"
+        },
+        {
+          "label": "Technique",
+          "placeholder": "ATT&CK id, such as T1566"
+        }
+      ]
+    },
+    {
+      "prompt": "2. How many attacks there are in total",
+      "rows": 1,
+      "fields": [
+        {
+          "label": "Number",
+          "placeholder": "0 if there are none"
+        }
+      ]
+    }
+  ]
+}

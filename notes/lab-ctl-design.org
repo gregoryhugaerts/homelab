@@ -59,3 +59,35 @@ Unit tests for validation, allowlist and auth with a fake systemctl; evaluate an
 - Port 8080.
 - Wipe action included in this version.
 - Units limited to the current scenario's containers plus the replay.
+
+* Addendum 2026-12-28: stop lab, replay status, wipe fix
+- =Stop lab= and =Start lab= replace =Start all= and =Stop all=. A stopped lab is a file =/persist/lab/stopped/<scenario>=, outside the scenario's state so a wipe keeps it. The units have =ConditionPathExists=!= on it. Chosen over disabling the units, because NixOS enables them again at every rebuild and boot.
+- systemd skips a unit whose condition fails without an error, so the helper refuses =start= and =restart= of single units while the lab is stopped.
+- Replay status: =replay.py= writes event counts and the length of the live phase to its state file, and the helper turns those and the unit's state into a phase. The live phase is shown in minutes, not events, so the page says nothing about when something happens in the scenario.
+- Wipe bug, seen on lab-blue1 on 2026-12-28: the wipe deleted the directories that are bind-mounted from the scenario's state. The mounts then pointed at deleted directories, so neither the SIEM nor the replay could start until a reboot. The helper now empties those directories and keeps them. It also wipes nothing if a unit does not stop.
+- =tests/lab-ctl.nix= covers this in a virtual machine: the unit tests use plain directories and missed it.
+
+* Addendum 2026-12-28: answer form on the brief
+- Players can check their answers under the brief. The page is still static; one address, =/api/check=, goes to a small service that starts at the first check (=tools/answer_check.py=, unprivileged, no network, on a socket only nginx may open).
+- Chosen over hashed answers in the page, because a handful of hosts and destinations is guessed from a hash in no time, and over a page in the SIEM, which is a separate project.
+- A line with two fields is right or wrong as a whole, and nginx limits the pace. Saying which half is right would turn twelve workstations into twelve guesses.
+- Answers are in a file of their own instead of the generator's key: the key on the host is only written at the start of a scenario, so a running lab would need a wipe first.
+- Open questions are not in the form, instead of being compared to keywords.
+
+* Addendum 2026-12-28: a different attack every run
+- Against looking the answers up in the public repo. The host picks a random seed per run; =gen.py= derives the details and the answers from it. Reading the repo still shows which techniques to look for, and players of the same run can still share answers.
+- The seed is chosen by =replay.py= and kept in its state file, because a wipe already empties that. That file was readable for everyone and is now root only.
+- Seed 1 gives exactly the logs from before this change. Runs that started before it have no saved seed and go on as seed 1, so nothing changes under someone who is still hunting.
+- The answer service reads the run's answers at every request, through a group that only this service has. Handing them over at its start would leave it with old answers after a wipe.
+- Legitimate software stays the same between runs: a company keeps its tools, and an allowlist should keep working. Which two workstations have the management agent does vary, or those would be known to be clean.
+- Events of the attack are labelled in the generator's output, so a rule can later be scored on any seed. No list is stored: the seed is enough to make it again.
+
+* Addendum 2026-12-28: test rules on practice labs, and the mystery scenario
+- The goal: load your own rules, and see on a random lab what they catch and above all what they miss. And a lab with random techniques, to keep you guessing.
+- On separate labs, not on the current run: a score there would tell a player which events are the attack. The form is on the brief page, so it works without an account on the host.
+- Rules run through mini-siem's own backtest code, on a small database per lab. A copy of the rule logic would drift from the SIEM, and testing in the running SIEM would mix practice data with the lab's.
+- Anyone who can open the brief can run a query there. So it is a service of its own with hard limits on memory, processor and time, no network, and one test at a time.
+- An alert with one attack event among a thousand normal ones does not count as caught. It is shown as buried.
+- =mystery= gives every attack its own workstation, so the answers can be checked and attacks do not blur together. A real intrusion is a chain on several machines; =beaconing= and =win-lateral= are for that.
+- It reuses the normal traffic of those two generators, so there is one company to maintain.
+- =win-lateral= has seeds and the rule test too. Its five steps stay, because the brief asks about them; the method of three of them varies. Runs with a seed get more normal activity that uses the same event IDs, or a new 4698 would be the answer by itself. Seed 1 keeps the old logs.

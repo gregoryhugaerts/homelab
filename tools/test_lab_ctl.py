@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stdout
 from http.server import ThreadingHTTPServer
@@ -40,7 +41,8 @@ class RootHelper(unittest.TestCase):
         script(os.path.join(t, "systemctl"), f'''
 echo "systemctl $@" >> {self.calls}
 case "$1" in
-  is-active) echo active;;
+  is-active) if [ -e "{t}/$2" ]; then cat "{t}/$2"; else echo active; fi;;
+  start|stop) if [ -e "{t}/fail-$1" ]; then echo "$1 failed" >&2; exit 1; fi;;
   show) if [ -e {self.active} ]; then echo "LoadState=loaded"; echo "ActiveState=active"; else echo "LoadState=not-found"; echo "ActiveState=inactive"; fi;;
 esac
 ''')
@@ -52,6 +54,7 @@ esac
             "units": ["container@siem.service", "lab-replay.service"],
             "scenario": "beaconing", "host": "lab-blue1",
             "flakeDir": os.path.join(t, "flake"), "stateRoot": os.path.join(t, "state"),
+            "stoppedDir": os.path.join(t, "stopped"), "stateDirs": ["/var/lib/x"],
             "replayState": os.path.join(t, "replay.json"),
             "systemctl": os.path.join(t, "systemctl"),
             "systemdRun": os.path.join(t, "systemd-run"),
@@ -59,7 +62,19 @@ esac
             "chattr": os.path.join(t, "chattr"),
             "rebuild": "/x/nixos-rebuild", "path": "/x",
         }, open(self.conf, "w"))
-        json.dump({"anchor": 1, "sent": 42}, open(os.path.join(t, "replay.json"), "w"))
+        self.replay({"anchor": 1, "sent": 42})
+
+    def replay(self, state):
+        with open(os.path.join(self.t, "replay.json"), "w") as f:
+            json.dump(state, f)
+
+    def unit_state(self, unit, state):
+        with open(os.path.join(self.t, unit), "w") as f:
+            f.write(state + "\n")
+
+    def start_stop_calls(self):
+        return [l for l in self.calls_text().splitlines()
+                if l.startswith(("systemctl stop", "systemctl start"))]
 
     def call(self, *argv):
         buf = io.StringIO()
@@ -76,7 +91,9 @@ esac
         self.assertEqual(out["scenario"], "beaconing")
         self.assertEqual(out["scenarios"], ["beaconing", "win-lateral"])
         self.assertEqual(out["states"], ["beaconing", "win-lateral"])  # no symlink, no Upper
-        self.assertEqual(out["replaySent"], 42)
+        self.assertEqual(out["replay"]["sent"], 42)
+        self.assertEqual(out["lab"], {"stopped": False, "running": True, "complete": True})
+        self.assertEqual(out["stoppedLabs"], [])
         self.assertFalse(out["switch"]["ran"])
 
     def test_unit_allowlist(self):
@@ -124,14 +141,109 @@ esac
         code, out = self.call("wipe", "beaconing")
         self.assertEqual(code, 0)
         self.assertTrue(out["current"])
-        d = os.path.join(self.t, "state/beaconing")
-        self.assertTrue(os.path.isdir(d))
+        self.assertFalse(out["stopped"])
+        self.assertEqual(self.start_stop_calls(), self.STOP + self.START)
+        # Reset first: the units may have failed too often to start.
+        self.assertIn("systemctl reset-failed container@siem.service lab-replay.service",
+                      self.calls_text())
+
+    STOP = ["systemctl stop lab-replay.service", "systemctl stop container@siem.service"]
+    START = ["systemctl start container@siem.service", "systemctl start lab-replay.service"]
+
+    def test_wipe_current_keeps_mounted_directories(self):
+        # /var/lib/x is bind-mounted into the system: it must stay the same directory.
+        d = os.path.join(self.t, "state/beaconing/var/lib/x")
+        os.makedirs(os.path.join(d, "sub/dir"))
+        os.symlink("/tmp", os.path.join(d, "link"))
+        os.makedirs(os.path.join(self.t, "state/beaconing/var/lib/x-other"))
+        before = os.stat(d).st_ino
+        self.assertEqual(self.call("wipe", "beaconing")[0], 0)
+        self.assertEqual(os.stat(d).st_ino, before)
         self.assertEqual(os.listdir(d), [])
-        lines = [l for l in self.calls_text().splitlines()
-                 if l.startswith("systemctl stop") or l.startswith("systemctl start")]
-        self.assertEqual(lines, [
-            "systemctl stop lab-replay.service", "systemctl stop container@siem.service",
-            "systemctl start container@siem.service", "systemctl start lab-replay.service"])
+        self.assertEqual(os.listdir(os.path.dirname(d)), ["x"])
+        self.assertTrue(os.path.isdir("/tmp"))
+
+    def test_wipe_and_leave_stopped(self):
+        code, out = self.call("wipe", "beaconing", "stopped")
+        self.assertEqual((code, out["stopped"]), (0, True))
+        self.assertEqual(self.start_stop_calls(), self.STOP)
+        self.assertTrue(self.call("status")[1]["lab"]["stopped"])
+        # A stopped lab stays stopped when it is wiped again without asking for it.
+        self.assertTrue(self.call("wipe", "beaconing")[1]["stopped"])
+        self.assertNotIn("systemctl start", self.calls_text())
+        self.assertEqual(self.call("wipe", "beaconing", "x")[0], 1)
+        self.assertEqual(self.call("wipe", "win-lateral", "stopped")[0], 1)
+        self.assertTrue(os.path.exists(os.path.join(self.t, "state/win-lateral/deep/er/f")))
+
+    def test_wipe_deletes_nothing_when_the_lab_does_not_stop(self):
+        open(os.path.join(self.t, "fail-stop"), "w").close()
+        code, out = self.call("wipe", "beaconing")
+        self.assertEqual(code, 1)
+        self.assertIn("nothing wiped", out["error"])
+        self.assertTrue(os.path.exists(os.path.join(self.t, "state/beaconing/var/lib/x/f")))
+
+    def test_lab_stop_and_start(self):
+        self.assertEqual(self.call("lab", "stop")[0], 0)
+        self.assertEqual(self.start_stop_calls(), self.STOP)
+        out = self.call("status")[1]
+        self.assertTrue(out["lab"]["stopped"])
+        self.assertEqual(out["stoppedLabs"], ["beaconing"])
+        # systemd would silently skip these.
+        for action in ("start", "restart"):
+            code, out = self.call("unit", action, "lab-replay.service")
+            self.assertEqual(code, 1)
+            self.assertIn("start the lab first", out["error"])
+        self.assertEqual(self.call("unit", "stop", "lab-replay.service")[0], 0)
+        self.assertEqual(self.call("lab", "start")[0], 0)
+        self.assertEqual(self.start_stop_calls()[-2:], self.START)
+        self.assertFalse(self.call("status")[1]["lab"]["stopped"])
+        self.assertEqual(self.call("lab", "start")[0], 0)  # starting twice is fine
+        for bad in [(), ("restart",), ("stop", "x"), ("stop", "beaconing")]:
+            self.assertEqual(self.call("lab", *bad)[0], 1, bad)
+
+    def test_lab_errors(self):
+        open(os.path.join(self.t, "fail-start"), "w").close()
+        code, out = self.call("lab", "start")
+        self.assertEqual(code, 1)
+        self.assertIn("container@siem.service: start failed", out["error"])
+        self.assertEqual(self.start_stop_calls(), self.START)  # tried both
+        open(self.active, "w").close()
+        self.assertEqual(self.call("lab", "stop")[0], 1)  # a switch is running
+        self.assertFalse(os.path.exists(os.path.join(self.t, "stopped/beaconing")))
+
+    def test_replay_phases(self):
+        now = time.time()
+        base = {"total": 100, "history": 80, "liveSeconds": 3000, "anchor": now, "ready": True}
+        for unit, change, want in [
+            ("active", {"sent": 0, "ready": False}, "starting"),
+            ("active", {"sent": 79}, "history"),
+            ("active", {"sent": 80}, "live"),
+            ("active", {"sent": 90, "anchor": now - 4000}, "late"),
+            ("active", {"sent": 100}, "finished"),
+            ("inactive", {"sent": 100}, "finished"),
+            ("inactive", {"sent": 90}, "stopped"),
+            ("inactive", {"sent": 0}, "new"),
+            ("activating", {"sent": 90}, "failed"),
+            ("failed", {"sent": 0}, "failed"),
+        ]:
+            self.replay({**base, **change})
+            self.unit_state("lab-replay.service", unit)
+            out = self.call("status")[1]
+            self.assertEqual(out["replay"]["phase"], want, (unit, change))
+            self.assertEqual(out["lab"]["complete"], unit == "active" or want == "finished")
+        for text in ["", "[]", "{", '{"sent": null}']:
+            with open(os.path.join(self.t, "replay.json"), "w") as f:
+                f.write(text)
+            self.unit_state("lab-replay.service", "inactive")
+            self.assertEqual(self.call("status")[1]["replay"]["phase"], "new", text)
+
+    def test_status_without_a_replay(self):
+        c = json.load(open(self.conf))
+        c["units"] = ["container@siem.service"]
+        json.dump(c, open(self.conf, "w"))
+        out = self.call("status")[1]
+        self.assertIsNone(out["replay"])
+        self.assertTrue(out["lab"]["complete"])
 
     def test_wipe_validation(self):
         for bad in ["evil", "..", "../state", "Upper", "missing", "", "beaconing/x"]:
@@ -232,9 +344,13 @@ class Web(unittest.TestCase):
         n = len(self.helper_calls)
         self.req("POST", "/api/switch", {"scenario": "beaconing"}, h)
         self.req("POST", "/api/wipe", {"scenario": "baseline"}, h)
+        self.req("POST", "/api/wipe", {"scenario": "baseline", "leaveStopped": True}, h)
+        self.req("POST", "/api/wipe", {"scenario": "baseline", "leaveStopped": "no"}, h)
+        self.req("POST", "/api/lab", {"action": "stop"}, h)
         self.req("GET", "/api/status", None, {"Cookie": cookie})
         self.assertEqual(self.helper_calls[n:], [
-            ("switch", "beaconing"), ("wipe", "baseline"), ("status",)])
+            ("switch", "beaconing"), ("wipe", "baseline"), ("wipe", "baseline", "stopped"),
+            ("wipe", "baseline"), ("lab", "stop"), ("status",)])
         self.assertEqual(self.req("POST", "/api/rm", {}, h)[0], 404)
 
     def test_bad_bodies(self):

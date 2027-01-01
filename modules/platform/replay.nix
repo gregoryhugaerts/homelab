@@ -1,10 +1,10 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.lab.replay;
-  statePath = "${config.lab.stateRoot}/${config.lab.scenario}";
+  statePath = config.lab.statePath;
 
   conf = pkgs.writeText "lab-replay.json" (builtins.toJSON {
-    inherit (cfg) url mode speed seed historyMinutes liveMinutes;
+    inherit (cfg) url mode speed seed historyMinutes liveMinutes answersFile answersGroup;
     generator = "${cfg.generator}";
     stateFile = "/var/lib/lab-replay/state.json";
     keyFile = "/var/lib/lab-replay/answer-key.json";
@@ -12,6 +12,7 @@ let
 
   replay = pkgs.runCommand "lab-replay" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     install -Dm755 ${../../tools/replay.py} $out/bin/lab-replay
+    install -Dm644 ${../../tools/lab_run.py} $out/bin/lab_run.py
     install -Dm644 ${../../tools/siemclient.py} $out/bin/siemclient.py
     patchShebangs $out/bin
   '';
@@ -24,12 +25,12 @@ let
 in
 {
   # Scenarios made of generated logs: no victim containers, only the SIEM.
-  # The generator is a Python file (see tools/replay.py for the contract).
+  # The generator is a Python file (see tools/lab_run.py for the contract).
   options.lab.replay = {
     enable = lib.mkEnableOption "replaying generated logs into mini-siem";
     generator = lib.mkOption {
       type = lib.types.path;
-      description = "Python file defining generate(rng, history_s, live_s) -> (events, key).";
+      description = "The scenario's gen.py, see tools/lab_run.py.";
     };
     mode = lib.mkOption {
       type = lib.types.enum [ "hybrid" "bulk" "live" ];
@@ -44,7 +45,16 @@ in
       default = 1;
       description = "Live-phase speed-up. 2 plays the scenario twice as fast.";
     };
-    seed = lib.mkOption { type = lib.types.int; default = 1; };
+    seed = lib.mkOption {
+      type = lib.types.nullOr lib.types.int;
+      default = null;
+      description = ''
+        Seed for a new run. null: the host picks a random one, so every run after a wipe is
+        different and nobody can look the answers up. Set one to play a run again, for a test
+        or a write-up. A run keeps its seed until the lab is wiped. A seed set here is in the
+        Nix store, which every account on the host can read.
+      '';
+    };
     historyMinutes = lib.mkOption { type = lib.types.int; default = 480; };
     liveMinutes = lib.mkOption {
       type = lib.types.int;
@@ -53,8 +63,22 @@ in
     };
     url = lib.mkOption {
       type = lib.types.str;
-      default = "http://10.77.0.40:8000"; # the SIEM container, see siem.nix
+      default = config.lab.siem.url;
+      defaultText = lib.literalExpression "config.lab.siem.url";
       description = "mini-siem backend URL, as reachable from the host.";
+    };
+    answersFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      readOnly = true;
+      default = if cfg.enable && config.lab.brief.answers != null then "/var/lib/lab-replay/answers.json" else null;
+      defaultText = lib.literalMD "a file next to the answer key, if the brief has a form";
+      description = "Where the run's answers go, if the generator has them. Read by lab-answers.";
+    };
+    answersGroup = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = "lab-run-answers"; # not lab-answers: that service's dynamic user has that name
+      description = "The only group that may read answersFile.";
     };
   };
 
@@ -63,6 +87,9 @@ in
       assertion = config.lab.siem.enable;
       message = "lab.replay needs lab.siem.enable.";
     }];
+
+    # No members: the service that checks the answers gets it from systemd (brief.nix).
+    users.groups = lib.mkIf (cfg.answersFile != null) { ${cfg.answersGroup} = { }; };
 
     systemd.services.lab-replay = {
       description = "Replay generated logs into mini-siem";

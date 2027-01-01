@@ -1,4 +1,4 @@
-{ lib, pkgs, ... }:
+{ lib, pkgs, self, ... }:
 {
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   environment.systemPackages = [ pkgs.git pkgs.wireguard-tools ];
@@ -7,7 +7,17 @@
     ./disko.nix
     ./hardware.nix
     ../../modules/guest.nix
+    ../../modules/cleanup.nix
   ];
+
+  # The weekly cleanup must not make a scenario switch slow or dependent on the internet.
+  # The switch builds on this host, so what it builds with stays (compiler, sources), and so do
+  # the flake's inputs. Root's download cache is no help: it is wiped at every boot.
+  nix.settings.keep-outputs = true;
+  system.extraDependencies = map (i: i.outPath)
+    (lib.attrValues (lib.removeAttrs self.inputs [ "ewm" ])); # ewm is for workstations
+  # When timers last ran. Without it, a cleanup missed while the host was off is never made up for.
+  environment.persistence."/persist".directories = [ "/var/lib/systemd/timers" ];
 
   networking.hostName = "lab-blue1";
   networking.useDHCP = lib.mkDefault true;

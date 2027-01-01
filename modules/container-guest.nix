@@ -27,13 +27,25 @@ in
   # NixOS ties sshd's PAM password check to the global PasswordAuthentication (off).
   security.pam.services.sshd.unixAuth = lib.mkForce true;
 
-  users.groups.lab-guests.gid = 5000;
+  users.groups.lab-guests.gid = 5000; # must match lab.guest.gid in modules/guest.nix
   users.users = lib.genAttrs names (n: {
     isNormalUser = true;
     group = "lab-guests";
     openssh.authorizedKeys.keys = guests.${n}.keys or [ ];
     hashedPasswordFile = pwFile n;
   });
+
+  # The host's nix daemon is hidden from this container (modules/guest.nix).
+  nix.enable = false;
+
+  # Its store is a few hundred mounts, one for each path. Unmounting them one by one made
+  # stopping the container take 17 seconds; they go away with the container anyway.
+  systemd.packages = [
+    (pkgs.writeTextDir "lib/systemd/system/nix-store-.mount.d/keep.conf" ''
+      [Unit]
+      DefaultDependencies=no
+    '')
+  ];
 
   environment.systemPackages = with pkgs; [ netcat-openbsd curl tcpdump ];
 

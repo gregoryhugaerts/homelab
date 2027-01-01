@@ -117,36 +117,71 @@
         room = nixpkgs.legacyPackages.${system}.testers.runNixOSTest ./tests/room.nix;
         # The lab firewall between a home network and a lab host with the SIEM, in three VMs.
         firewall = nixpkgs.legacyPackages.${system}.testers.runNixOSTest (import ./tests/firewall.nix self);
+        # Stopping, starting and wiping a lab from the admin page, with a reboot in between.
+        lab-ctl = nixpkgs.legacyPackages.${system}.testers.runNixOSTest (import ./tests/lab-ctl.nix self);
+        # The answer form on the brief: checked on the host, no answers in the page.
+        brief = nixpkgs.legacyPackages.${system}.testers.runNixOSTest (import ./tests/brief.nix self);
+        # Testing rules on practice labs, with the mystery scenario: nix build .#checks.x86_64-linux.practice
+        practice = nixpkgs.legacyPackages.${system}.testers.runNixOSTest (import ./tests/practice.nix self);
+        # Which generations the weekly cleanup removes, and that the boot menu follows.
+        cleanup = nixpkgs.legacyPackages.${system}.testers.runNixOSTest ./tests/cleanup.nix;
+      } // lib.optionalAttrs (import ./guests.nix != { }) {
+        # What a guest can do over ssh, in a scenario with and without containers for them.
+        # It logs in as the first guest in guests.nix, so it only exists once there is one.
+        guest = nixpkgs.legacyPackages.${system}.testers.runNixOSTest (import ./tests/guest.nix self);
       };
 
       # Disk image for the Raspberry Pi. Has to be built on an ARM machine or with emulation.
       packages.aarch64-linux.net-fw1-image =
         self.nixosConfigurations.net-fw1-pi4.config.system.build.sdImage;
 
-      # CTF and TryHackMe tools on demand, nothing installed: nix develop .#ctf -c zsh
-      devShells.${system}.ctf =
-        let
-          pkgs = import nixpkgs {
-            inherit system;
-            config.allowUnfreePredicate = pkg:
-              lib.elem (lib.getName pkg) [ "burpsuite" "wpscan" ];
+      devShells.${system} = {
+        # CTF and TryHackMe tools on demand, nothing installed: nix develop .#ctf -c zsh
+        ctf =
+          let
+            pkgs = import nixpkgs {
+              inherit system;
+              config.allowUnfreePredicate = pkg:
+                lib.elem (lib.getName pkg) [ "burpsuite" "wpscan" ];
+            };
+          in
+          pkgs.mkShellNoCC {
+            name = "ctf";
+            # One merged directory instead of a package list: mkShell would otherwise put
+            # the libraries of every Python tool on PYTHONPATH, which breaks some of them.
+            packages = [
+              (pkgs.buildEnv {
+                name = "ctf-tools";
+                paths = import ./pkgs/ctf-tools.nix pkgs;
+                pathsToLink = [ "/bin" "/share" ];
+                ignoreCollisions = true;
+              })
+            ];
+            SECLISTS = "${pkgs.seclists}/share/wordlists/seclists";
+            ROCKYOU = "${pkgs.rockyou}/share/wordlists/rockyou.txt";
+            OCL_ICD_VENDORS = "${pkgs.pocl}/etc/OpenCL/vendors"; # hashcat on the CPU
           };
-        in
-        pkgs.mkShellNoCC {
-          name = "ctf";
-          # One merged directory instead of a package list: mkShell would otherwise put
-          # the libraries of every Python tool on PYTHONPATH, which breaks some of them.
-          packages = [
-            (pkgs.buildEnv {
-              name = "ctf-tools";
-              paths = import ./pkgs/ctf-tools.nix pkgs;
-              pathsToLink = [ "/bin" "/share" ];
-              ignoreCollisions = true;
-            })
-          ];
-          SECLISTS = "${pkgs.seclists}/share/wordlists/seclists";
-          ROCKYOU = "${pkgs.rockyou}/share/wordlists/rockyou.txt";
-          OCL_ICD_VENDORS = "${pkgs.pocl}/etc/OpenCL/vendors"; # hashcat on the CPU
-        };
+
+        # Forensics and detection tools on demand: nix develop .#dfir -c zsh
+        dfir =
+          let
+            pkgs = import nixpkgs {
+              inherit system;
+              config.allowUnfreePredicate = pkg: lib.getName pkg == "volatility3";
+            };
+          in
+          pkgs.mkShellNoCC {
+            name = "dfir";
+            packages = [
+              # One merged directory, for the same reason as in the ctf shell.
+              (pkgs.buildEnv {
+                name = "dfir-tools";
+                paths = import ./pkgs/dfir-tools.nix pkgs;
+                pathsToLink = [ "/bin" "/share" ];
+                ignoreCollisions = true;
+              })
+            ];
+          };
+      };
     };
 }

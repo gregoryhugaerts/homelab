@@ -1,7 +1,7 @@
 #+TITLE: Brief: win-lateral
 
 * Task
-A small Windows domain (corp.lab) works through a normal day, then an intruder moves through it. The Windows event logs are in the SIEM. The goal is to find the intrusion, rebuild the timeline and write detections that would have caught each step without flagging the normal admin work.
+A small Windows domain (corp.lab) works through a normal day, then an intruder moves through it. The Windows event logs are in the SIEM. Every run of this lab has another intruder, who works in another way. The goal is to find the intrusion, rebuild the timeline and write detections that would have caught each step without flagging the normal admin work.
 
 * How to connect
 Open the *SIEM* tab at the top of this page and log in with the account the lab admin made for you. You cannot see anything outside the SIEM, so everything you need is in the logs.
@@ -19,7 +19,7 @@ Time starts eight hours back. The history is already loaded; the rest plays out 
 Three sources, one per Windows channel:
 | Source           | Events                                                    |
 |------------------+-----------------------------------------------------------|
-| lab-win-security | 4624, 4625, 4672, 4688, 4720, 4724, 4728, 4768, 5140      |
+| lab-win-security | 4624, 4625, 4672, 4688, 4698, 4720, 4724, 4728, 4768, 5140 |
 | lab-win-sysmon   | 1 (process), 3 (network), 10 (process access), 11 (file)  |
 | lab-win-system   | 7045 (service installed)                                  |
 Fields use the Windows names: =EventID= (a string), =Computer=, =TargetUserName=, =LogonType=, =IpAddress=, =NewProcessName=, =CommandLine=, =ParentProcessName=, =ServiceName= and so on.

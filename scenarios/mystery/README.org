@@ -1,0 +1,32 @@
+#+TITLE: Scenario: mystery
+#+FILETAGS: :lab:detection:hunting:blue-team:
+
+* Summary
+A lab that keeps you guessing. Each run picks zero to six attacks from sixteen techniques, on random workstations and at random times, plus a few harmless things that look like them. Nobody knows what is in a run, the author included. There are no victim containers: the logs are generated, so the only thing running is the SIEM.
+
+It has two uses:
+- Hunt in it, starting from the brief.
+- Test a set of rules: the form under the brief runs them on fresh random labs and shows what they catch, what they miss, and the false alarms.
+
+* Layout
+The company of =beaconing= with the Windows domain of =win-lateral= next to it, on 10.40.0.0/16. The brief has the tables. The only container is the SIEM (10.77.0.40).
+
+* Run it
+1. Switch the host: =sudo nixos-rebuild switch --flake path:/persist/homelab#lab-blue1-mystery=
+2. Open the brief, or the SIEM directly: =http://10.77.0.40:5000=.
+3. For another run: =Wipe= on the admin page.
+
+* Answer key (spoilers)
+=sudo lab-replay-key= prints the attacks and the lookalikes of the current run. The list a run picks from:
+- *Command and control:* beacon over the proxy from a script, beacon with uneven intervals from a program in the profile, beacon inside the browser to cloud storage, connection around the proxy, DNS tunnel.
+- *Credentials:* password spraying, password guessing on one account, lsass memory, Kerberoasting.
+- *Movement and persistence:* remote execution through a new service, scheduled task, new domain admin.
+- *Other:* upload to cloud storage, download with a Windows tool, cleared Security log, discovery in the domain.
+
+Harmless, but close: a program with an old password, a new ordinary account, big uploads to SharePoint, a scheduled task of the management agent, an old service with RC4 tickets, a check by the help desk, and the virus scanner opening lsass.
+
+* Adding a technique
+Write a function in =gen.py= and add it to =TECHNIQUES= with its ATT&CK ids. Its events are labelled by themselves. If it is easy to confuse with normal work, add a lookalike too. =python3 tools/test_lab_run.py= runs every technique.
+
+* Lessons (fill in after your own run)
+-

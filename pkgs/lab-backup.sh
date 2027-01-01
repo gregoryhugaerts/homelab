@@ -1,5 +1,5 @@
 # lab-backup: mount the backup drive, back up this laptop and the lab host, unmount.
-# The work is done by tools/lab-backup.sh, which asks for the passphrase and tests a restore.
+# The work is done by pkgs/lab-backup-restic.sh, which asks for the passphrase and tests a restore.
 #
 #   lab-backup          the laptop and the lab host
 #   lab-backup laptop   the laptop only, for when the lab host is off
@@ -57,4 +57,4 @@ if [ -d "$notes" ] && [ -d "$repo-private" ]; then
 fi
 
 # "| cat" waits for the last line of the script's log before the result is printed.
-LAB_BACKUP_REPO=$target/homelab-backup "$repo/tools/lab-backup.sh" "${args[@]}" | cat
+LAB_BACKUP_REPO=$target/homelab-backup "$repo/pkgs/lab-backup-restic.sh" "${args[@]}" | cat
